@@ -1,0 +1,124 @@
+"""Application configuration anchored to repository root."""
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    APP_NAME: str = "Omni Risk — Indian Commercial P&C Underwriting Copilot"
+    APP_VERSION: str = "1.0.0"
+
+    # Gemini API Configuration
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_FALLBACK_MODELS: str = ""
+    GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
+
+    # Backup Groq API Configuration (fallback when Gemini Flash fails)
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+
+    # LangSmith Observability (Retrieval & Generation Tracing)
+    LANGSMITH_TRACING: bool = True
+    LANGSMITH_API_KEY: str = ""
+    LANGSMITH_PROJECT: str = "omni-risk"
+    LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
+
+    # JWT Auth Configuration
+    JWT_SECRET_KEY: str = "dev-omni-risk-secret-change-in-production-32bytes"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = 720
+
+    # CORS (comma-separated origins for Render + Vercel readiness)
+    ALLOWED_ORIGINS: str = "http://localhost:5173"
+
+    # Persistence Paths
+    DATABASE_URL: str = "sqlite:///./omni_risk.db"
+    CHROMA_PERSIST_DIR: str = "./chroma_data"
+
+    # Default Demo Seed Accounts
+    ADMIN_EMAIL: str = "admin@omnirisk.in"
+    ADMIN_PASSWORD: str = "Admin@OmniRisk2026"
+    UNDERWRITER_EMAIL: str = "priya.underwriter@omnirisk.in"
+    UNDERWRITER_PASSWORD: str = "Priya@OmniRisk2026"
+
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def gemini_fallback_models_list(self) -> list[str]:
+        return [m.strip() for m in self.GEMINI_FALLBACK_MODELS.split(",") if m.strip() and m.strip() != self.GEMINI_MODEL]
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        origins = [o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        return origins or ["http://localhost:5173"]
+
+    @property
+    def has_gemini_api_key(self) -> bool:
+        key = (self.GEMINI_API_KEY or "").strip()
+        return bool(key) and key != "your_google_ai_studio_api_key_here"
+
+    @property
+    def has_groq_api_key(self) -> bool:
+        key = (self.GROQ_API_KEY or "").strip()
+        return bool(key) and key != "your_groq_api_key_here"
+
+    @property
+    def has_langsmith_api_key(self) -> bool:
+        key = (self.LANGSMITH_API_KEY or "").strip()
+        return bool(key) and key != "your_langsmith_api_key_here"
+
+    @property
+    def resolved_database_url(self) -> str:
+        prefix = "sqlite:///./"
+        if self.DATABASE_URL.startswith(prefix):
+            rel = self.DATABASE_URL[len(prefix):]
+            return f"sqlite:///{(PROJECT_ROOT / rel).as_posix()}"
+        return self.DATABASE_URL
+
+    @property
+    def chroma_dir_path(self) -> Path:
+        p = Path(self.CHROMA_PERSIST_DIR)
+        return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
+
+    @property
+    def manual_path(self) -> Path:
+        return PROJECT_ROOT / "data" / "manuals" / "indian_commercial_pc_manual.md"
+
+    @property
+    def synthetic_clients_dir(self) -> Path:
+        return PROJECT_ROOT / "data" / "synthetic_clients"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return PROJECT_ROOT / "data" / "uploads"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def configure_langsmith(settings: Settings | None = None) -> bool:
+    """Sync LangSmith settings to process environment so langsmith/langchain auto-trace."""
+    cfg = settings or get_settings()
+    if cfg.LANGSMITH_TRACING and cfg.has_langsmith_api_key:
+        os.environ["LANGSMITH_TRACING"] = "true"
+        os.environ["LANGCHAIN_TRACING_V2"] = "true"
+        os.environ["LANGSMITH_API_KEY"] = cfg.LANGSMITH_API_KEY.strip()
+        os.environ["LANGSMITH_PROJECT"] = cfg.LANGSMITH_PROJECT.strip() or "omni-risk"
+        os.environ["LANGSMITH_ENDPOINT"] = cfg.LANGSMITH_ENDPOINT.strip() or "https://api.smith.langchain.com"
+        return True
+
+    os.environ["LANGSMITH_TRACING"] = "false"
+    os.environ["LANGCHAIN_TRACING_V2"] = "false"
+    return False

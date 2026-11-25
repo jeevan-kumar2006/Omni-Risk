@@ -1,0 +1,30 @@
+# Environment & secrets
+.env
+backend/.env
+frontend/.env
+.env.local
+
+# Python / Virtual Environment
+backend/venv/
+venv/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Persistent local databases & uploads
+omni_risk.db
+backend/omni_risk.db
+chroma_data/
+backend/chroma_data/
+data/uploads/
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
