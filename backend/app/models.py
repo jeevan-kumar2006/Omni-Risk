@@ -85,6 +85,8 @@ class ClientStepData(Base):
     source_document: Mapped[str | None] = mapped_column(String(255), nullable=True)
     raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     extracted_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    extraction_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    vector_sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNCED")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=_utcnow,

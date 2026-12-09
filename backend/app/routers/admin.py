@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from datetime import date
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password, require_admin
@@ -13,6 +14,7 @@ from app.database import get_db
 from app.models import AssessmentAudit, Client, User
 from app.schemas.auth import UserCreate, UserResponse
 from app.services.pdf_parser import extract_pdf_text
+from app.services.underwriting.rule_registry import get_active_policy_config, update_policy_parameters
 from app.services.vector_store import get_vector_store, parse_manual_markdown, parse_manual_pdf
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Guideline & User Management"])
@@ -36,6 +38,13 @@ class GuidelineClauseUpdate(BaseModel):
     effective_date: str = Field(default="2025-04-01")
     document: str = Field(..., min_length=10)
     source_document: str = Field(default="indian_commercial_pc_manual.md")
+    parameters: Optional[dict[str, Any]] = None
+
+    @field_validator("effective_date")
+    @classmethod
+    def _validate_iso_date(cls, value: str) -> str:
+        date.fromisoformat(value.strip())
+        return value.strip()
 
 
 class GuidelineUploadResponse(BaseModel):
@@ -103,7 +112,18 @@ def upsert_guideline_clause(
     payload: GuidelineClauseUpdate,
     _admin: User = Depends(require_admin),
 ) -> GuidelineClauseOut:
-    """Live-edit or insert a single Indian P&C rule clause directly in ChromaDB."""
+    """Live-edit a single Indian P&C rule clause in ChromaDB and update validated policy parameters."""
+    if payload.parameters is not None:
+        try:
+            update_policy_parameters(
+                clause_id=clause_id,
+                parameters=payload.parameters,
+                effective_date=payload.effective_date,
+                persist_file=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
     try:
         clause = get_vector_store().upsert_single_clause(
             clause_id=clause_id,
@@ -114,6 +134,8 @@ def upsert_guideline_clause(
             document=payload.document,
             source_document=payload.source_document,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     return GuidelineClauseOut(**clause)

@@ -1,9 +1,11 @@
-"""Dual-Namespace ChromaDB manager (`global_indian_pc_rules` & `client_documents`)."""
+"""Hybrid Dual-Namespace ChromaDB + Pure-Python BM25/RRF RAG store."""
 
 from __future__ import annotations
 
 import logging
+import math
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,57 @@ FORBIDDEN_NON_INDIAN_PATTERNS = [
 CLAUSE_HEADING_RE = re.compile(r"^##\s+\[(CL-[A-Za-z0-9.-]+)\]\s+(.+?)\s*$", re.MULTILINE)
 META_LINE_RE = re.compile(r"^-\s+\*\*([a-zA-Z0-9_]+)\*\*:\s*(.+?)\s*$", re.MULTILINE)
 REQUIRED_CLAUSE_META = ("clause_id", "category", "irdai_product_tier", "effective_date")
+PAGE_MARKER_RE = re.compile(r"\[Page\s+(\d+)\]")
+
+
+def validate_no_forbidden_terms(text: str, source_document: str) -> None:
+    for pattern, label in FORBIDDEN_NON_INDIAN_PATTERNS:
+        if pattern.search(text):
+            raise ValueError(f"Forbidden non-Indian terminology detected in '{source_document}': '{label}'.")
+
+
+def _tokenize_bm25(text: str) -> list[str]:
+    """Acronym- and clause-ID-preserving tokenizer (keeps CL-4.2, G-2, IS-1893, BSUS, STFI)."""
+    return re.findall(r"[a-z0-9]+(?:[.-][a-z0-9]+)*", text.lower())
+
+
+class _BM25Index:
+    """Lightweight pure-Python Okapi BM25 scorer."""
+
+    def __init__(self, docs: list[str], k1: float = 1.5, b: float = 0.75) -> None:
+        self.k1 = k1
+        self.b = b
+        self.doc_tokens = [_tokenize_bm25(d) for d in docs]
+        self.doc_lens = [len(t) for t in self.doc_tokens]
+        self.n_docs = len(docs)
+        self.avgdl = (sum(self.doc_lens) / self.n_docs) if self.n_docs else 0.0
+        self.tf: list[Counter[str]] = [Counter(t) for t in self.doc_tokens]
+        df: Counter[str] = Counter()
+        for tset in (set(t) for t in self.doc_tokens):
+            for tok in tset:
+                df[tok] += 1
+        self.idf = {
+            tok: math.log(1.0 + (self.n_docs - freq + 0.5) / (freq + 0.5))
+            for tok, freq in df.items()
+        }
+
+    def score_all(self, query: str) -> list[float]:
+        if not self.n_docs or self.avgdl == 0:
+            return [0.0] * self.n_docs
+        q_tokens = _tokenize_bm25(query)
+        scores = [0.0] * self.n_docs
+        for idx, doc_tf in enumerate(self.tf):
+            dl = self.doc_lens[idx]
+            denom_base = self.k1 * (1.0 - self.b + self.b * (dl / self.avgdl))
+            s = 0.0
+            for qt in q_tokens:
+                freq = doc_tf.get(qt, 0)
+                if freq == 0:
+                    continue
+                idf = self.idf.get(qt, 0.0)
+                s += idf * (freq * (self.k1 + 1.0)) / (freq + denom_base)
+            scores[idx] = s
+        return scores
 
 
 def parse_manual_markdown(md_text: str, source_document: str = "indian_commercial_pc_manual.md") -> list[dict[str, Any]]:
@@ -38,10 +91,7 @@ def parse_manual_markdown(md_text: str, source_document: str = "indian_commercia
     if not matches:
         raise ValueError(f"No clause headings matching '## [CL-x.y] Title' found in '{source_document}'.")
 
-    # Check forbidden foreign terms across the entire manual
-    for pattern, label in FORBIDDEN_NON_INDIAN_PATTERNS:
-        if pattern.search(md_text):
-            raise ValueError(f"Forbidden non-Indian terminology detected in '{source_document}': '{label}'.")
+    validate_no_forbidden_terms(md_text, source_document)
 
     clauses: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -83,9 +133,16 @@ def parse_manual_markdown(md_text: str, source_document: str = "indian_commercia
     return clauses
 
 
-def parse_manual_pdf(raw_text: str, source_document: str, default_category: str = "IRDAI Product & Valuation", default_tier: str = "ALL", effective_date: str = "2025-04-01") -> list[dict[str, Any]]:
-    """Parse an admin-uploaded PDF manual into clause chunks."""
-    # Check if explicit [CL-x.y] markers are embedded in PDF text
+def parse_manual_pdf(
+    raw_text: str,
+    source_document: str,
+    default_category: str = "IRDAI Product & Valuation",
+    default_tier: str = "ALL",
+    effective_date: str = "2025-04-01",
+) -> list[dict[str, Any]]:
+    """Parse an admin-uploaded PDF manual into clause chunks with forbidden-term enforcement."""
+    validate_no_forbidden_terms(raw_text, source_document)
+
     cl_matches = list(re.finditer(r"\[(CL-[A-Za-z0-9.-]+)\]\s*([^\n]+)", raw_text))
     clauses: list[dict[str, Any]] = []
     if cl_matches:
@@ -112,7 +169,6 @@ def parse_manual_pdf(raw_text: str, source_document: str, default_category: str 
             )
         return clauses
 
-    # Otherwise chunk semantically by paragraphs (~1000 chars) with CL-ADM-x.y IDs
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw_text) if p.strip()]
     buckets: list[str] = []
     current = ""
@@ -143,23 +199,58 @@ def parse_manual_pdf(raw_text: str, source_document: str, default_category: str 
     return clauses
 
 
-def chunk_client_text(raw_text: str, max_chars: int = 900) -> list[str]:
+def chunk_client_text_with_metadata(
+    raw_text: str,
+    max_chars: int = 900,
+    overlap_chars: int = 150,
+) -> list[dict[str, Any]]:
+    """Chunk client document text preserving `[Page N]` numbers and controlled overlap."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw_text) if p.strip()]
-    chunks: list[str] = []
+    chunks: list[dict[str, Any]] = []
+    current_page = 1
     buf = ""
+    buf_page = 1
+
     for p in paragraphs:
-        if len(buf) + len(p) > max_chars and buf:
-            chunks.append(buf.strip())
-            buf = p
+        pm = PAGE_MARKER_RE.search(p)
+        if pm:
+            current_page = int(pm.group(1))
+            if not buf:
+                buf_page = current_page
+
+        if len(buf) + len(p) + 2 > max_chars and buf:
+            chunks.append({"text": buf.strip(), "page_number": buf_page})
+            tail = buf[-overlap_chars:].strip() if overlap_chars > 0 else ""
+            buf = f"{tail}\n\n{p}".strip() if tail else p
+            buf_page = current_page
         else:
-            buf = f"{buf}\n\n{p}".strip()
+            if not buf:
+                buf_page = current_page
+            buf = f"{buf}\n\n{p}".strip() if buf else p
+
     if buf:
-        chunks.append(buf.strip())
-    return chunks or ([raw_text[:max_chars]] if raw_text else [])
+        # Handle single oversized paragraph cleanly
+        if len(buf) > max_chars:
+            step = max(100, max_chars - overlap_chars)
+            for start in range(0, len(buf), step):
+                part = buf[start : start + max_chars].strip()
+                if part:
+                    chunks.append({"text": part, "page_number": buf_page})
+                if start + max_chars >= len(buf):
+                    break
+        else:
+            chunks.append({"text": buf.strip(), "page_number": buf_page})
+
+    return chunks
+
+
+def chunk_client_text(raw_text: str, max_chars: int = 900, overlap_chars: int = 150) -> list[str]:
+    """Backward-compatible wrapper returning chunk strings."""
+    return [c["text"] for c in chunk_client_text_with_metadata(raw_text, max_chars=max_chars, overlap_chars=overlap_chars)]
 
 
 class DualNamespaceVectorStore:
-    """Persistent ChromaDB client managing `global_indian_pc_rules` & `client_documents`."""
+    """Persistent ChromaDB client + BM25/RRF hybrid retriever."""
 
     def __init__(self, persist_dir: Path | None = None) -> None:
         settings = get_settings()
@@ -220,19 +311,25 @@ class DualNamespaceVectorStore:
         )
 
     def ingest_clauses(self, clauses: list[dict[str, Any]], reset: bool = False) -> int:
+        """Embed-before-delete atomic clause ingestion."""
         if not clauses:
             return 0
+
+        docs = [c["document"] for c in clauses]
+        # Compute embeddings FIRST so failures never destroy existing indexed rules
+        embeddings = self.embed_texts(docs)
+
         if reset:
             self.reset_global_collection()
 
-        # Remove any existing chunk with matching clause_id so edits never leave duplicates
+        new_ids = {c["id"] for c in clauses}
+        stale_ids: list[str] = []
         for c in clauses:
             existing = self.global_collection.get(where={"clause_id": c["clause_id"]}, include=[])
-            if existing.get("ids"):
-                self.global_collection.delete(ids=existing["ids"])
+            for eid in existing.get("ids") or []:
+                if eid not in new_ids:
+                    stale_ids.append(eid)
 
-        docs = [c["document"] for c in clauses]
-        embeddings = self.embed_texts(docs)
         ids = [c["id"] for c in clauses]
         metadatas = [
             {
@@ -251,6 +348,8 @@ class DualNamespaceVectorStore:
             embeddings=embeddings,
             metadatas=metadatas,
         )
+        if stale_ids:
+            self.global_collection.delete(ids=stale_ids)
         return len(clauses)
 
     def upsert_single_clause(
@@ -263,6 +362,7 @@ class DualNamespaceVectorStore:
         document: str,
         source_document: str = "indian_commercial_pc_manual.md",
     ) -> dict[str, Any]:
+        validate_no_forbidden_terms(f"{title}\n{document}", source_document)
         cid = clause_id.strip().upper()
         clause = {
             "id": f"{source_document}::{cid}",
@@ -307,41 +407,133 @@ class DualNamespaceVectorStore:
         return items
 
     @traceable(run_type="retriever", name="chroma_global_indian_pc_rules")
-    def query_global_rules(self, queries: list[str], top_k: int = 3, max_total: int = 12) -> list[dict[str, Any]]:
-        if self.global_collection.count() == 0 or not queries:
+    def query_global_rules(
+        self,
+        queries: list[str],
+        top_k: int = 3,
+        max_total: int = 12,
+        product_tier: str | None = None,
+        as_of_date: str | None = None,
+        min_dense_score: float = 0.0,
+    ) -> list[dict[str, Any]]:
+        """Hybrid Dense + BM25 Reciprocal Rank Fusion retrieval with batched embeddings & tier/date filtering."""
+        total = self.global_collection.count()
+        if total == 0 or not queries:
             return []
 
-        n_results = min(top_k, self.global_collection.count())
+        all_rows = self.global_collection.get(include=["documents", "metadatas"])
+        all_ids = all_rows.get("ids") or []
+        all_docs = all_rows.get("documents") or []
+        all_metas = all_rows.get("metadatas") or []
+        if not all_ids:
+            return []
+
+        # Apply product-tier & effective-date eligibility filter
+        eligible_indices: list[int] = []
+        for i, meta in enumerate(all_metas):
+            m = meta or {}
+            tier = (m.get("irdai_product_tier") or "ALL").upper()
+            eff = m.get("effective_date") or ""
+            if product_tier and tier != "ALL" and product_tier.upper() not in tier:
+                continue
+            if as_of_date and eff and eff > as_of_date:
+                continue
+            eligible_indices.append(i)
+
+        if not eligible_indices:
+            return []
+
+        elig_docs = [all_docs[i] for i in eligible_indices]
+        elig_metas = [all_metas[i] or {} for i in eligible_indices]
+        elig_ids = [all_ids[i] for i in eligible_indices]
+
+        bm25 = _BM25Index(elig_docs)
+        query_embeddings = self.embed_texts(queries)
+
+        n_results = min(max(top_k * 2, 6), total)
+        dense_res = self.global_collection.query(
+            query_embeddings=query_embeddings,
+            n_results=n_results,
+            include=["documents", "metadatas", "distances"],
+        )
+
+        rrf_k = 60.0
         best_by_clause: dict[str, dict[str, Any]] = {}
+        elig_id_to_idx = {doc_id: idx for idx, doc_id in enumerate(elig_ids)}
 
-        for query in queries:
-            q_emb = self.embed_query(query)
-            res = self.global_collection.query(
-                query_embeddings=[q_emb],
-                n_results=n_results,
-                include=["documents", "metadatas", "distances"],
-            )
-            docs = (res.get("documents") or [[]])[0]
-            metas = (res.get("metadatas") or [[]])[0]
-            dists = (res.get("distances") or [[]])[0]
-
-            for doc, meta, dist in zip(docs, metas, dists):
-                cid = (meta or {}).get("clause_id", "")
+        for q_idx, query_text in enumerate(queries):
+            # Dense ranking map
+            q_ids = (dense_res.get("ids") or [[]])[q_idx]
+            q_dists = (dense_res.get("distances") or [[]])[q_idx]
+            dense_scores_by_cid: dict[str, float] = {}
+            dense_ranks_by_cid: dict[str, int] = {}
+            rank_counter = 1
+            for did, dist in zip(q_ids, q_dists):
+                e_idx = elig_id_to_idx.get(did)
+                if e_idx is None:
+                    continue
+                cid = elig_metas[e_idx].get("clause_id", "")
                 if not cid:
                     continue
-                score = 1.0 - float(dist)
+                dense_score = 1.0 - float(dist)
+                if cid not in dense_ranks_by_cid:
+                    dense_ranks_by_cid[cid] = rank_counter
+                    dense_scores_by_cid[cid] = dense_score
+                    rank_counter += 1
+
+            # BM25 lexical ranking map
+            bm25_scores = bm25.score_all(query_text)
+            bm25_ranked = sorted(
+                ((idx, sc) for idx, sc in enumerate(bm25_scores) if sc > 0),
+                key=lambda x: x[1],
+                reverse=True,
+            )[: max(top_k * 2, 6)]
+            bm25_ranks_by_cid: dict[str, int] = {}
+            bm25_scores_by_cid: dict[str, float] = {}
+            for b_rank, (e_idx, b_sc) in enumerate(bm25_ranked, start=1):
+                cid = elig_metas[e_idx].get("clause_id", "")
+                if cid and cid not in bm25_ranks_by_cid:
+                    bm25_ranks_by_cid[cid] = b_rank
+                    bm25_scores_by_cid[cid] = b_sc
+
+            # Fuse candidates via Reciprocal Rank Fusion
+            for e_idx, meta in enumerate(elig_metas):
+                cid = meta.get("clause_id", "")
+                if not cid:
+                    continue
+                d_rank = dense_ranks_by_cid.get(cid)
+                b_rank = bm25_ranks_by_cid.get(cid)
+                if d_rank is None and b_rank is None:
+                    continue
+
+                d_score = dense_scores_by_cid.get(cid, 0.0)
+                b_score = bm25_scores_by_cid.get(cid, 0.0)
+                if d_score < min_dense_score and b_score <= 0.0:
+                    continue
+
+                rrf_score = (1.0 / (rrf_k + d_rank) if d_rank else 0.0) + (
+                    1.0 / (rrf_k + b_rank) if b_rank else 0.0
+                )
+
                 prev = best_by_clause.get(cid)
-                if prev is None or score > prev["score"]:
+                if prev is None:
                     best_by_clause[cid] = {
+                        "id": elig_ids[e_idx],
                         "clause_id": cid,
-                        "title": (meta or {}).get("title", ""),
-                        "category": (meta or {}).get("category", ""),
-                        "irdai_product_tier": (meta or {}).get("irdai_product_tier", "ALL"),
-                        "effective_date": (meta or {}).get("effective_date", ""),
-                        "source_document": (meta or {}).get("source_document", ""),
-                        "excerpt": doc,
-                        "score": score,
+                        "title": meta.get("title", ""),
+                        "category": meta.get("category", ""),
+                        "irdai_product_tier": meta.get("irdai_product_tier", "ALL"),
+                        "effective_date": meta.get("effective_date", ""),
+                        "source_document": meta.get("source_document", ""),
+                        "excerpt": elig_docs[e_idx],
+                        "score": round(rrf_score, 6),
+                        "dense_score": round(d_score, 4),
+                        "bm25_score": round(b_score, 4),
                     }
+                else:
+                    prev["score"] = round(prev["score"] + rrf_score, 6)
+                    prev["dense_score"] = max(prev["dense_score"], round(d_score, 4))
+                    prev["bm25_score"] = max(prev["bm25_score"], round(b_score, 4))
 
         ranked = sorted(best_by_clause.values(), key=lambda item: item["score"], reverse=True)
         return ranked[:max_total]
@@ -369,29 +561,42 @@ class DualNamespaceVectorStore:
         source_document: str,
         raw_text: str,
     ) -> int:
-        # Remove prior chunks for the same (client_id, step_number) before re-indexing
-        self.delete_client_documents(client_id=client_id, step_number=step_number)
-        chunks = chunk_client_text(raw_text)
-        if not chunks:
+        """Embed-before-delete atomic upsert for tenant-isolated client document chunks."""
+        chunk_items = chunk_client_text_with_metadata(raw_text)
+        if not chunk_items:
             return 0
-        embeddings = self.embed_texts(chunks)
-        ids = [f"{client_id}::step{step_number}::chunk{i}" for i in range(1, len(chunks) + 1)]
+        texts = [c["text"] for c in chunk_items]
+        # Compute embeddings FIRST so errors never drop previously indexed chunks
+        embeddings = self.embed_texts(texts)
+
+        ids = [f"{client_id}::step{step_number}::chunk{i}" for i in range(1, len(chunk_items) + 1)]
         metadatas = [
             {
                 "client_id": str(client_id),
                 "underwriter_id": str(underwriter_id),
                 "step_number": int(step_number),
+                "page_number": int(c["page_number"]),
                 "source_document": source_document,
             }
-            for _ in chunks
+            for c in chunk_items
         ]
+
+        existing = self.client_collection.get(
+            where={"$and": [{"client_id": str(client_id)}, {"step_number": int(step_number)}]},
+            include=[],
+        )
+        new_id_set = set(ids)
+        stale_ids = [eid for eid in (existing.get("ids") or []) if eid not in new_id_set]
+
         self.client_collection.upsert(
             ids=ids,
-            documents=chunks,
+            documents=texts,
             embeddings=embeddings,
             metadatas=metadatas,
         )
-        return len(chunks)
+        if stale_ids:
+            self.client_collection.delete(ids=stale_ids)
+        return len(chunk_items)
 
     @traceable(run_type="retriever", name="chroma_client_documents")
     def query_client_documents(
@@ -401,29 +606,28 @@ class DualNamespaceVectorStore:
         top_k: int = 2,
         max_total: int = 8,
     ) -> list[dict[str, Any]]:
-        """Query `client_documents` strictly isolated by `where={'client_id': str(client_id)}`."""
+        """Query `client_documents` strictly isolated by `where={'client_id': str(client_id)}` via batched embeddings."""
         client_total = self.client_doc_count(client_id=str(client_id))
         if client_total == 0 or not queries:
             return []
 
         n_results = min(top_k, client_total)
-        best_by_id: dict[str, dict[str, Any]] = {}
+        query_embeddings = self.embed_texts(queries)
+        res = self.client_collection.query(
+            query_embeddings=query_embeddings,
+            n_results=n_results,
+            where={"client_id": str(client_id)},
+            include=["documents", "metadatas", "distances"],
+        )
 
-        for query in queries:
-            q_emb = self.embed_query(query)
-            res = self.client_collection.query(
-                query_embeddings=[q_emb],
-                n_results=n_results,
-                where={"client_id": str(client_id)},
-                include=["documents", "metadatas", "distances"],
-            )
-            ids = (res.get("ids") or [[]])[0]
-            docs = (res.get("documents") or [[]])[0]
-            metas = (res.get("metadatas") or [[]])[0]
-            dists = (res.get("distances") or [[]])[0]
+        best_by_id: dict[str, dict[str, Any]] = {}
+        for q_idx in range(len(queries)):
+            ids = (res.get("ids") or [[]])[q_idx]
+            docs = (res.get("documents") or [[]])[q_idx]
+            metas = (res.get("metadatas") or [[]])[q_idx]
+            dists = (res.get("distances") or [[]])[q_idx]
 
             for doc_id, doc, meta, dist in zip(ids, docs, metas, dists):
-                # Belt-and-suspenders tenant assertion
                 if str((meta or {}).get("client_id")) != str(client_id):
                     continue
                 score = 1.0 - float(dist)
@@ -432,9 +636,10 @@ class DualNamespaceVectorStore:
                     best_by_id[doc_id] = {
                         "id": doc_id,
                         "step_number": int((meta or {}).get("step_number", 0)),
+                        "page_number": (meta or {}).get("page_number"),
                         "source_document": (meta or {}).get("source_document", ""),
                         "excerpt": doc,
-                        "score": score,
+                        "score": round(score, 4),
                     }
 
         ranked = sorted(best_by_id.values(), key=lambda item: item["score"], reverse=True)

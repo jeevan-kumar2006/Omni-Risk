@@ -18,14 +18,21 @@ from app.schemas.steps import (
     ClientCreateRequest,
     ClientDetailResponse,
     ClientSummaryResponse,
+    ExtractionMetadata,
+    JsonProfileImportRequest,
+    JsonProfileImportResponse,
     StepPatchRequest,
+    StepReviewRequest,
     StepSkipRequest,
     StepStateResponse,
 )
 from app.services.pdf_parser import (
+    PDFProcessingError,
     build_skipped_step_payload,
-    extract_pdf_text,
-    parse_step_pdf,
+    extract_pdf_with_metadata,
+    normalize_json_profile,
+    parse_step_pdf_with_metadata,
+    sanitize_filename,
     validate_step_patch,
 )
 from app.services.risk_engine import run_client_risk_assessment
@@ -60,6 +67,8 @@ def _serialize_client_detail(db: Session, client: Client) -> ClientDetailRespons
                 status=row.status,  # type: ignore[arg-type]
                 source_document=row.source_document,
                 extracted_json=row.extracted_json,
+                extraction_metadata=row.extraction_metadata,
+                vector_sync_status=row.vector_sync_status,
                 updated_at=row.updated_at,
             )
         else:
@@ -142,6 +151,58 @@ def create_client(
     return _serialize_client_detail(db, client)
 
 
+@router.post("/import-json", response_model=JsonProfileImportResponse, status_code=status.HTTP_201_CREATED)
+def import_json_profile(
+    payload: JsonProfileImportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> JsonProfileImportResponse:
+    """Ingest a complete normalized Indian Commercial P&C profile (flat or 4-step nested JSON)."""
+    try:
+        display_name, normalized_steps = normalize_json_profile(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    client = Client(
+        underwriter_id=current_user.id,
+        display_name=display_name,
+        slug=None,
+    )
+    db.add(client)
+    db.flush()
+
+    for step_num in (1, 2, 3, 4):
+        step_status, step_json, step_meta = normalized_steps[step_num]
+        db.add(
+            ClientStepData(
+                client_id=client.id,
+                step_number=step_num,
+                status=step_status,
+                source_document=step_json.get("source_document"),
+                extracted_json=step_json,
+                extraction_metadata=step_meta,
+                vector_sync_status="SYNCED",
+            )
+        )
+    db.commit()
+    db.refresh(client)
+
+    assessment_dict = None
+    if payload.run_assessment:
+        try:
+            brief = run_client_risk_assessment(db=db, client=client)
+            assessment_dict = brief.model_dump(mode="json")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    return JsonProfileImportResponse(
+        client=_serialize_client_detail(db, client),
+        assessment=assessment_dict,
+    )
+
+
 @router.get("/{client_id}", response_model=ClientDetailResponse)
 def get_client(
     client: Client = Depends(get_owned_client),
@@ -170,26 +231,58 @@ async def upload_step_pdf(
     client: Client = Depends(get_owned_client),
     db: Session = Depends(get_db),
 ) -> StepStateResponse:
-    """Immediately parse PDF, persist Step JSON to SQLite, and embed into `client_documents`."""
+    """Immediately validate, parse PDF, persist Step JSON + metadata to SQLite, and embed into `client_documents`."""
     _validate_step_number(step_number)
-    filename = file.filename or f"step_{step_number}.pdf"
+    filename = sanitize_filename(file.filename, fallback=f"step_{step_number}.pdf")
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only PDF documents (.pdf) are accepted for onboarding steps.",
         )
 
-    file_bytes = await file.read()
-    if not file_bytes:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded PDF file is empty.")
+    settings = get_settings()
+    # Read up to limit + 1 bytes so oversized uploads fail fast without buffering huge payloads
+    file_bytes = await file.read(settings.MAX_UPLOAD_SIZE_BYTES + 1)
+    if len(file_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Uploaded PDF exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_BYTES} bytes.",
+        )
 
     try:
-        raw_text = extract_pdf_text(file_bytes)
-        parsed_json = parse_step_pdf(step_number, raw_text, filename)
+        raw_text, file_meta = extract_pdf_with_metadata(file_bytes, max_bytes=settings.MAX_UPLOAD_SIZE_BYTES)
+        step_row = (
+            db.query(ClientStepData)
+            .filter(ClientStepData.client_id == client.id, ClientStepData.step_number == step_number)
+            .first()
+        )
+        prev_sha = (step_row.extraction_metadata or {}).get("sha256") if step_row else None
+        if prev_sha and prev_sha == file_meta.get("sha256"):
+            file_meta["duplicate_detected"] = True
+            file_meta.setdefault("warnings", []).append("Duplicate PDF checksum matches previously uploaded document for this step.")
+
+        parsed_json, extraction_meta = parse_step_pdf_with_metadata(step_number, raw_text, filename, file_meta=file_meta)
+    except PDFProcessingError as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": str(exc), **exc.details},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
-    settings = get_settings()
+    if step_row is None:
+        step_row = ClientStepData(client_id=client.id, step_number=step_number)
+        db.add(step_row)
+
+    step_row.status = "UPLOADED"
+    step_row.source_document = filename
+    step_row.raw_text = raw_text
+    step_row.extracted_json = parsed_json
+    step_row.extraction_metadata = extraction_meta
+    step_row.vector_sync_status = "PENDING_SYNC" if settings.has_gemini_api_key else "SYNCED"
+    client.updated_at = datetime.now(timezone.utc)
+    db.commit()
+
     if settings.has_gemini_api_key:
         try:
             get_vector_store().upsert_client_document(
@@ -199,25 +292,56 @@ async def upload_step_pdf(
                 source_document=filename,
                 raw_text=raw_text,
             )
+            step_row.vector_sync_status = "SYNCED"
+            db.commit()
         except Exception as exc:
+            step_row.vector_sync_status = "FAILED"
+            db.commit()
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Failed to embed client document into ChromaDB: {exc}",
+                detail=f"Step saved in SQLite, but ChromaDB vector sync failed: {exc}",
             ) from exc
 
+    db.refresh(step_row)
+
+    return StepStateResponse(
+        step_number=step_row.step_number,
+        status=step_row.status,  # type: ignore[arg-type]
+        source_document=step_row.source_document,
+        extracted_json=step_row.extracted_json,
+        extraction_metadata=step_row.extraction_metadata,
+        vector_sync_status=step_row.vector_sync_status,
+        updated_at=step_row.updated_at,
+    )
+
+
+@router.post("/{client_id}/steps/{step_number}/review", response_model=StepStateResponse)
+def review_step_extraction(
+    step_number: int,
+    payload: StepReviewRequest,
+    current_user: User = Depends(get_current_user),
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> StepStateResponse:
+    """Record human underwriter sign-off for LLM-extracted or uncertain step attributes."""
+    _validate_step_number(step_number)
     step_row = (
         db.query(ClientStepData)
         .filter(ClientStepData.client_id == client.id, ClientStepData.step_number == step_number)
         .first()
     )
-    if step_row is None:
-        step_row = ClientStepData(client_id=client.id, step_number=step_number)
-        db.add(step_row)
+    if step_row is None or not step_row.extracted_json:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Step {step_number} has no extracted data to review.")
 
-    step_row.status = "UPLOADED"
-    step_row.source_document = filename
-    step_row.raw_text = raw_text
-    step_row.extracted_json = parsed_json
+    meta = dict(step_row.extraction_metadata or ExtractionMetadata().model_dump(mode="json"))
+    meta["needs_review"] = not payload.approved
+    meta["reviewed_by"] = current_user.email
+    meta["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+    if payload.notes:
+        warnings = list(meta.get("warnings") or [])
+        warnings.append(f"Review note ({current_user.email}): {payload.notes}")
+        meta["warnings"] = warnings
+    step_row.extraction_metadata = meta
     client.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(step_row)
@@ -227,6 +351,8 @@ async def upload_step_pdf(
         status=step_row.status,  # type: ignore[arg-type]
         source_document=step_row.source_document,
         extracted_json=step_row.extracted_json,
+        extraction_metadata=step_row.extraction_metadata,
+        vector_sync_status=step_row.vector_sync_status,
         updated_at=step_row.updated_at,
     )
 
@@ -264,6 +390,11 @@ def skip_step(
     step_row.source_document = "Skipped / Manual Entry"
     step_row.raw_text = None
     step_row.extracted_json = skipped_json
+    step_row.extraction_metadata = ExtractionMetadata(
+        provenance="SKIPPED",
+        confidence=0.0,
+        needs_review=True,
+    ).model_dump(mode="json")
     client.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(step_row)
@@ -273,6 +404,8 @@ def skip_step(
         status=step_row.status,  # type: ignore[arg-type]
         source_document=step_row.source_document,
         extracted_json=step_row.extracted_json,
+        extraction_metadata=step_row.extraction_metadata,
+        vector_sync_status=step_row.vector_sync_status,
         updated_at=step_row.updated_at,
     )
 
@@ -291,6 +424,21 @@ def patch_step_json(
         .filter(ClientStepData.client_id == client.id, ClientStepData.step_number == step_number)
         .first()
     )
+    # Prevent spoofing documentary verification status via PATCH on un-uploaded steps
+    current_row_status = step_row.status if step_row else "PENDING"
+    if current_row_status != "UPLOADED":
+        spoof_attempt = (
+            (step_number == 1 and payload.data.get("valuation_status") == "VERIFIED")
+            or (step_number == 2 and payload.data.get("structural_docs") == "VERIFIED")
+            or (step_number == 3 and payload.data.get("fire_noc_status") == "VALID")
+            or (step_number == 4 and payload.data.get("claims_history") == "VERIFIED")
+        )
+        if spoof_attempt:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot mark documentary verification status as VERIFIED/VALID via PATCH without uploading a verified PDF.",
+            )
+
     merged = dict((step_row.extracted_json if step_row else None) or {})
     merged.update(payload.data)
     if step_row and step_row.source_document and "source_document" not in payload.data:
@@ -308,6 +456,9 @@ def patch_step_json(
     if step_row.status == "PENDING":
         step_row.status = "MANUAL"
     step_row.extracted_json = validated
+    meta = dict(step_row.extraction_metadata or ExtractionMetadata(provenance="MANUAL").model_dump(mode="json"))
+    meta["needs_review"] = True
+    step_row.extraction_metadata = meta
     client.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(step_row)
@@ -317,6 +468,8 @@ def patch_step_json(
         status=step_row.status,  # type: ignore[arg-type]
         source_document=step_row.source_document,
         extracted_json=step_row.extracted_json,
+        extraction_metadata=step_row.extraction_metadata,
+        vector_sync_status=step_row.vector_sync_status,
         updated_at=step_row.updated_at,
     )
 

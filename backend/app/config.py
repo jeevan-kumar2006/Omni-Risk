@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # CORS (comma-separated origins for Render + Vercel readiness)
     ALLOWED_ORIGINS: str = "http://localhost:5173"
 
+    # Upload & Document Limits
+    MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB default
+
     # Persistence Paths
     DATABASE_URL: str = "sqlite:///./omni_risk.db"
     CHROMA_PERSIST_DIR: str = "./chroma_data"
