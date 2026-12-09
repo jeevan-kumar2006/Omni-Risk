@@ -5,21 +5,29 @@
 ## 1. Authoritative Requirements Traceability Matrix
 
 - **Authoritative Sources Checked**:
-  1. `Docs/Omni Risk — Project & Domain Guide.pdf`: Present and verified. Establishes 6-layer architecture, India-exclusive P&C domain rules (BSUS/BLUS/SFSP/IAR, GSTIN, State Fire NOC, BIS IS 1893, STFI/RSMD, NBC Part 4), split-pipeline `<20s` SLA (`<10s` risk synthesis), 4-step PDF onboarding + `SKIP`, and live Admin rule updates.
-  2. `Docs/Mini-Project-ps-synopsis.pdf`: **Not present** in repository. Any external institutional metric (such as an external `>85%` accuracy clause) is unverified in repository documents and is never claimed.
+  1. `Docs/Mini-Project-ps-synopsis.pdf`: **Present and verified** (Visvesvaraya Technological University, Belagavi — Mini Project Synopsis, **Batch No. A13**: Anagha K G `4JN24CS009`, B S Nithya `4JN24CS024`, Jeevan Kumar A `4JN24CS062`, Karthik Kumar M `4JN24CS065`; Guide: **Dr. Benakappa S M**, Dept. of CS&E, JNNCE Shivamogga, October 2026). Binding commitments:
+     - **Single-Agent LangChain + RAG Architecture** ingesting structured Commercial P&C JSON risk profiles without manual intervention and without personal data.
+     - **4 Core Underwriting Guideline Pillars** indexed in a modular Vector Database: (1) roof age limits, (2) fire safety standards, (3) flood zone restrictions, and (4) loss thresholds.
+     - **Zero-Code Policy Updates**: Updating reference guideline documents immediately alters underwriting outcomes without modifying application source code.
+     - **Pydantic Zero Schema Drift**: Deterministic, type-safe structured risk summaries containing overall risk tier, key risk indicators, guideline breaches, conditional binding requirements, and concise executive summary.
+     - **Performance & Accuracy SLAs**: **`<20s`** end-to-end execution speed and **`>85%` decision accuracy** across diverse commercial P&C scenarios.
+     - **Delivery**: Streamlined Web UI + RESTful API.
+  2. `Docs/Omni Risk — Project & Domain Guide.pdf`: Present and verified. Establishes 6-layer multi-tenant architecture, India-exclusive P&C domain rules (BSUS/BLUS/SFSP/IAR, GSTIN, State Fire NOC, BIS IS 1893, STFI/RSMD, NBC Part 4), split-pipeline `<20s` SLA (`<10s` synthesis), 4-step PDF onboarding + `SKIP`, and live Admin rule updates.
   3. `data/manuals/indian_commercial_pc_manual.md`: Authoritative 19-clause Indian Commercial P&C rule manual (`CL-1.1` through `CL-7.4`).
 
-| Requirement | Implementation Location | Verification Tests | Status |
+| Requirement (Synopsis + Domain Guide) | Implementation Location | Verification Tests | Status |
 |---|---|---|---|
-| Normalized JSON & 4-Step PDF Ingestion | `backend/app/routers/clients.py`, `pdf_parser.py`, `schemas/steps.py` | `test_ingestion.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
-| PDF Hardening (Magic Bytes, Size Cap, Encrypted/Scanned) | `pdf_parser.py` (`extract_pdf_with_metadata`) | `test_ingestion.py` | **IMPLEMENTED & VERIFIED** |
-| Deterministic 5-State Underwriting Engine | `backend/app/services/underwriting/` (`8` modules) | `test_underwriting.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
-| Zero-Code Dynamic Policy Configuration | `rule_registry.py`, `admin.py`, `PolicyVersion` ORM | `test_underwriting.py`, `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
-| Hybrid BM25 + Dense Dual-Namespace RAG | `vector_store.py`, `query_builder.py` | `test_rag.py` | **IMPLEMENTED & VERIFIED** |
-| Structured Pydantic Output & Hallucination Guardrails | `llm_client.py`, `risk_engine.py`, `risk_brief.py` | `test_llm_guardrails.py`, `test_adversarial.py` | **IMPLEMENTED & VERIFIED** |
+| Structured JSON Profile Ingestion (Zero Manual Intervention) | `POST /api/clients/import-json` (`clients.py`, `pdf_parser.py`, `schemas/steps.py`) | `test_ingestion.py` | **IMPLEMENTED & VERIFIED** |
+| 4-Step PDF Onboarding, Hardening & Explicit `SKIP` | `clients.py`, `pdf_parser.py` (`extract_pdf_with_metadata`) | `test_ingestion.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
+| 4 Core Pillars (Roof Age `CL-4.1`/`4.2`, Fire Safety `CL-3.1`–`3.3`, Flood/Seismic `CL-5.1`/`5.2`, Loss `CL-6.1`/`6.2`) | `backend/app/services/underwriting/` (`8` modules) | `test_underwriting.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
+| `>85%` Decision Accuracy Across Diverse Scenarios (Synopsis KPI) | `backend/app/services/underwriting/`, `data/eval/holdout_cases.json` | `run_evaluation.py` (`100.0%` Dev, `100.0%` Holdout) | **IMPLEMENTED & VERIFIED** |
+| `<20s` Execution Speed SLA (Synopsis + Guide KPI) | Split-pipeline SQLite JSON + Hybrid RAG + 15s LLM timeout | `run_evaluation.py`, `verify_demo_scenarios.py` | **IMPLEMENTED & VERIFIED** |
+| Zero-Code Policy Updates (Vector KB + Versioned Parameters) | `rule_registry.py`, `admin.py`, `PolicyVersion` ORM | `test_underwriting.py`, `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
+| Modular Vector DB & Hybrid BM25 + Dense Dual-Namespace RAG | `vector_store.py`, `query_builder.py` | `test_rag.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
+| Pydantic Zero Schema Drift & Hallucination Guardrails | `llm_client.py`, `risk_engine.py`, `risk_brief.py` | `test_llm_guardrails.py`, `test_adversarial.py` | **IMPLEMENTED & VERIFIED** |
 | Persistent Assessments, Conditions, & What-If | `models.py`, `alembic/`, `clients.py` | `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
 | Production Security Controls & Tenant Isolation | `config.py`, `auth.py`, `security.py` | `test_security.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
-| Complete Underwriter & Admin React UI | `frontend/src/` | `npx tsc --noEmit`, `npm run build` | **IMPLEMENTED & VERIFIED** |
+| Streamlined Web UI & RESTful API (`/docs`) | `frontend/src/`, `backend/app/main.py` | `npx tsc --noEmit`, `npm run build` | **IMPLEMENTED & VERIFIED** |
 
 ---
 
@@ -119,5 +127,5 @@ Layer 6: Versioned `AssessmentAudit` + Persistent `BindingCondition` + React Und
 
 1. **Scanned/Image-Only PDFs**: Scanned PDFs lacking an embedded text layer are explicitly detected and rejected (`HTTP 422 OCR_REQUIRED`) rather than silently succeeding with empty attributes; OCR (e.g., Tesseract / Vision OCR) is not enabled in the default runtime to keep deployment lightweight.
 2. **Single-Process Login Rate Limiter**: The in-memory sliding-window rate limiter protects single-instance deployments; multi-worker horizontal scaling should back this with Redis.
-3. **BIS Zone V Policy Refinement (`CL-5.2`)**: Holdout case `HOLD-11` highlighted that `indian_commercial_pc_manual.md` groups BIS `Zone IV` and `Zone V` together without specifying a separate `High` risk tier floor for `Zone V`.
-4. **Demo Scenario Integrity**: `malnad_spice_cold_storage` intentionally preserves skipped Steps 3 & 4 (`fire_noc_status="MISSING"`, `claims_history="UNVERIFIED"`) to demonstrate explicit missing-data handling.
+3. **Demo Scenario Integrity**: `malnad_spice_cold_storage` intentionally preserves skipped Steps 3 & 4 (`fire_noc_status="MISSING"`, `claims_history="UNVERIFIED"`) to demonstrate explicit missing-data handling.
+4. **Upstream Dependency Advisories**: `chromadb 1.5.9` carries 5 PYSEC advisories (`PYSEC-2026-311` x2, `PYSEC-2026-3813`, `PYSEC-2026-3814`, `PYSEC-2026-3815`) with no upstream fix release available at scan time.

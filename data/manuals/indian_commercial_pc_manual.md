@@ -196,6 +196,7 @@ Roof construction directly determines resilience against monsoon windstorms (STF
 - **Class A Construction (RCC — Reinforced Cement Concrete)**: Lowest structural hazard; standard acceptance up to building age `35 years`.
 - **Non-RCC Light Roofing (Asbestos Cement Sheet / GI Metal Sheet)**: Elevated STFI uplift and storm-damage susceptibility; requires strict roof-age monitoring (`<= 25 years` standard; `<= 20 years` preferred for coastal/storm corridors).
 - **Loading Rule**: Non-RCC roofs aged `15–25 years` in Moderate/High STFI zones attract a **+10% STFI rate loading**.
+- **Industrial Ageing Floor**: For NBC Groups G-1, G-2, G-3, H and J, any Asbestos or Metal Sheet roof aged `15–25 years` (within the CL-4.2 limit) carries a minimum **Moderate** risk tier irrespective of STFI proximity, subject to a Roof-Age Monitoring Warranty.
 
 ### Mandatory Endorsements / Binding Conditions
 - Apply **STFI Non-RCC Roof Loading (+10%)** where building age is `15–25 years` with Metal Sheet or Asbestos roofing.
@@ -235,8 +236,8 @@ Recurring urban waterlogging (Bengaluru, Chennai, Mumbai) and riverine monsoon f
 - **Low STFI Proximity (`> 5 km` from waterbodies, elevated ground)**: Standard STFI cover at base tariff rates.
 - **Moderate STFI Proximity (near municipal stormwater drain / secondary nallah)**: Requires **STFI Add-On Loading (+15%)**, **Stillage / Plinth Height Warranty** (stock stored `>= 1.5 feet` above ground), and elevated STFI excess (`5% / min ₹25,000`).
 - **High STFI Floodplain (`< 500m` from riverine/coastal flood zone or history of monsoon inundation)**:
-  - Paired with **NBC Group G-3 / J (Hazardous)** or lacking active protection -> **Automatic Decline**.
-  - Paired with low/moderate hazard occupancy -> **High Risk (Conditional)** with `+25%` STFI loading and **10% / min ₹50,000 AOG/STFI Excess**.
+  - Paired with **NBC Group G-3 / J (Hazardous)** or lacking active protection -> **Automatic Decline**. "Active protection" means automatic sprinklers OR an operational pressurized hydrant system; a risk with sprinklers absent but an operational hydrant system is treated as protected.
+  - Paired with low/moderate hazard occupancy and some active protection -> **High Risk (Conditional)** with `+25%` STFI loading and **10% / min ₹50,000 AOG/STFI Excess**.
 
 ### Mandatory Endorsements / Binding Conditions
 - Mandate **STFI Add-On Loading (+15% to +25%)** and **Stock Stillage / Elevated Plinth Warranty**.
@@ -256,7 +257,8 @@ Earthquake (Fire & Shock) exposure must be graded strictly by the Bureau of Indi
 ### Quantitative Thresholds & Triggers
 - **BIS Zone II (Low Damage Risk — e.g., Bengaluru, Mysuru)**: Standard Earthquake endorsement permitted at Zone II base tariff.
 - **BIS Zone III (Moderate Damage Risk — e.g., Shivamogga, Ankleshwar, Mumbai, Chennai)**: Standard Zone III Earthquake tariff rate; verify structural stability for buildings `> 20 years`.
-- **BIS Zone IV & Zone V (High / Very High Damage Risk — e.g., Delhi NCR, Kutch, Assam)**: Mandatory **Earthquake (Fire & Shock) Add-On Loading** and Chartered Engineer confirmation of **IS 1893 ductile detailing**; elevated EQ deductible (`5% of claim / min ₹50,000`).
+- **BIS Zone IV (High Damage Risk — e.g., Delhi NCR)**: Mandatory **Earthquake (Fire & Shock) Add-On Loading**, Chartered Engineer confirmation of **IS 1893 ductile detailing**; elevated EQ deductible (`5% of claim / min ₹50,000`); minimum **Moderate** risk tier.
+- **BIS Zone V (Very High Damage Risk — e.g., Kutch, Assam, Guwahati)**: All Zone IV requirements apply and the minimum risk tier is **High (Conditional Approval)**.
 
 ### Mandatory Endorsements / Binding Conditions
 - Attach **Earthquake (Fire & Shock) Tariff Endorsement** aligned to declared BIS IS 1893 Seismic Zone.

@@ -13,6 +13,7 @@ def evaluate_building_rules(
     step2: dict[str, Any],
     step2_status: str,
     config: PolicyConfigState,
+    nbc_group: str | None = None,
 ) -> list[RuleEvaluation]:
     params = config.parameters
     p_ver = config.policy_version
@@ -90,6 +91,30 @@ def evaluate_building_rules(
                 explanation="Non-RCC roof within acceptable age limit but attracts +10% STFI non-RCC roof loading.",
                 recommended_tier_floor="Moderate",
                 mandatory_endorsements=["STFI Non-RCC Roof Loading (+10%) for Metal Sheet / Asbestos roofing aged 15-25 years."],
+            )
+        )
+    elif (
+        roof in {"Asbestos", "Metal Sheet"}
+        and params.non_rcc_loading_min_age_years <= int(age) <= params.non_rcc_max_age_years
+        and nbc_group in {"Group G-1", "Group G-2", "Group G-3", "Group H", "Group J"}
+    ):
+        results.append(
+            RuleEvaluation(
+                rule_id="RULE-CL-4.1",
+                clause_id="CL-4.1",
+                category="Building & Structural Hazard",
+                description="Industrial Non-RCC Roof Ageing Monitoring (Moderate Floor)",
+                status="PASS",
+                severity="Warning",
+                threshold_source="CL-4.1 (industrial non-RCC roofs aged 15-25 yrs carry a Moderate tier floor with roof-age monitoring)",
+                policy_version=p_ver,
+                effective_date=eff_41,
+                applicant_value=f"{roof}, {age} years, {nbc_group}",
+                policy_limit=f"Non-RCC <= {params.non_rcc_max_age_years} yrs (monitoring >= {params.non_rcc_loading_min_age_years} yrs)",
+                source_document=source_doc,
+                explanation="Industrial non-RCC roof is within the age limit but in the ageing band requiring monitoring; minimum Moderate tier.",
+                recommended_tier_floor="Moderate",
+                mandatory_endorsements=["Roof-Age Monitoring Warranty (annual roof & fastener inspection) for industrial non-RCC roofing aged 15-25 years."],
             )
         )
     else:

@@ -1,86 +1,154 @@
 # Omni Risk — Indian Commercial P&C Pre-Underwriting Risk Triage Copilot
 
-India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage copilot powered by a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain (`gemini-3.8-flash` + Groq `openai/gpt-oss-120b` fallback + `models/gemini-embedding-001`)**, **FastAPI + Alembic**, and **React + TypeScript (Tailwind CSS)**.
+> **VTU Mini Project (Batch A13 — Dept. of CS&E, JNNCE Shivamogga)**  
+> *"Automated Property and Casualty Risk Assessment and Profile Summarization using Retrieval-Augmented Generation (RAG)"*  
+> **Team:** Anagha K G (`4JN24CS009`), B S Nithya (`4JN24CS024`), Jeevan Kumar A (`4JN24CS062`), Karthik Kumar M (`4JN24CS065`)  
+> **Guide:** Dr. Benakappa S M (Associate Professor, Dept. of CS&E)
+
+Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis (`gemini-3.8-flash` + Groq `openai/gpt-oss-120b` fallback)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Underwriter Workbench & Admin Governance Portal.
 
 ---
 
-## Architecture Highlights
+## End-to-End System Architecture
 
-1. **Deterministic Policy-Backed Underwriting Engine**:
-   - All risk classification (`Low`, `Moderate`, `High`, `Decline`), IRDAI product mapping (`BSUS`, `BLUS`, `SFSP`, `IAR`), deductible floors, underinsurance checks, and mandatory declines are computed deterministically across 5 explicit states (`PASS`, `BREACH`, `UNKNOWN`, `NOT_APPLICABLE`, `INSUFFICIENT_EVIDENCE`).
-   - LLMs generate grounded executive narratives inside `<untrusted_applicant_data>` isolation and are strictly prevented by multi-axis guards from downgrading risk tiers or inventing clause IDs.
-2. **Dynamic Versioned Policy Governance (`PolicyVersion`)**:
-   - Admins edit clauses (`CL-1.1`–`CL-7.4`) and validated numeric thresholds live in the Admin Portal (`PUT /api/admin/guidelines/{clause_id}`), creating immutable `PolicyVersion` audit snapshots without Python code changes.
-3. **Hybrid BM25 + Dense Dual-Namespace RAG**:
-   - Separates corporate Indian rules (`global_indian_pc_rules`) from tenant-isolated client evidence (`client_documents`, strictly filtered by `client_id`), fused with Reciprocal Rank Fusion (RRF), product-tier filtering, and embed-before-delete atomicity.
-4. **4-Step Commercial Property Onboarding, JSON Import, & Persistent Binding Workflow**:
-   - Supports immediate per-step PDF parsing (`pypdf` + `pdfplumber` + flagged LLM fallback), normalized JSON import (`POST /api/clients/import-json`), explicit `SKIP` tracking, versioned assessment history/diff comparison, non-destructive what-if simulation (`POST /api/clients/{id}/what-if`), and persistent `OPEN -> EVIDENCE_SUBMITTED -> VERIFIED / WAIVED` binding conditions.
-5. **Security & Database Hardening**:
-   - Production fail-fast guards reject default/weak `JWT_SECRET_KEY` and default demo credentials (`ENVIRONMENT=production`).
-   - Sliding-window login rate limiting (`429`), strict RBAC & tenant isolation, SQLite WAL mode (`busy_timeout=5000`), and Alembic migrations (`backend/alembic/`).
+```mermaid
+flowchart TB
+    subgraph UI["Layer 6: React + TypeScript Frontend (Vite + Tailwind)"]
+        UW["Underwriter Workbench<br/>4-Step Onboarding, JSON Import, What-If,<br/>History/Compare, Binding Conditions"]
+        AP["Admin Guideline Portal<br/>Live Clause Editor, Policy Versions,<br/>Manual Upload, User & Vector Ops"]
+    end
 
----
+    subgraph API["Layer 1 & 2: FastAPI REST Layer + Ingestion Hardening"]
+        AUTH["JWT Auth & RBAC (ADMIN / UNDERWRITER)<br/>Rate Limiter + Tenant Isolation + X-Request-ID"]
+        ING["PDF Hardening (10MB, %PDF-, SHA-256, OCR check)<br/>Tri-State Parser + Normalized JSON Importer"]
+    end
 
-## Local Setup
+    subgraph CORE["Layer 3, 4 & 5: Deterministic Engine + Hybrid RAG + Guarded LLM"]
+        DET["Deterministic 5-State Underwriting Engine<br/>(PASS | BREACH | UNKNOWN | N/A | INSUFFICIENT)<br/>Roof Age, Fire Safety, Flood/Seismic, Claims, IRDAI"]
+        QB["Attribute-Driven Query Builder"]
+        RAG["Dual-Namespace ChromaDB (Hybrid BM25 + Dense RRF)<br/>1. global_indian_pc_rules (CL-1.1..CL-7.4)<br/>2. client_documents (strict client_id filter)"]
+        LLM["LangChain Structured LLM<br/>Primary: gemini-3.8-flash (15s timeout)<br/>Fallback: Groq openai/gpt-oss-120b<br/>Tracing: LangSmith"]
+        GUARD["Multi-Axis Guardrails & Pydantic IndianRiskBrief<br/>Injection Fencing + Ungrounded Clause Stripping<br/>Zero Schema Drift"]
+    end
 
-### 1. Configure Environment
-Copy `.env.example` to `.env` and set your Google AI Studio API key (and optional Groq backup + LangSmith keys):
-```powershell
-Copy-Item .env.example .env
+    subgraph STORE["Persistence & Migrations"]
+        DB[("SQLite (WAL + Alembic)<br/>Users, Clients, Steps, Artifacts,<br/>PolicyVersion, AssessmentAudit,<br/>BindingCondition")]
+    end
+
+    UW --> AUTH
+    AP --> AUTH
+    AUTH --> ING
+    ING --> DB
+    ING --> RAG
+
+    UW -->|POST /assess or /what-if| DET
+    DB -->|Active PolicyVersion + Step JSONs| DET
+    DET --> QB
+    QB --> RAG
+    DET --> LLM
+    RAG --> LLM
+    LLM --> GUARD
+    GUARD --> DB
+    GUARD --> UW
+    AP -->|Zero-Code Policy Update| DB
+    AP -->|Re-Index Clause| RAG
 ```
 
-### 2. Backend Setup (Python 3.11+)
+---
+
+## 6 Architectural Layers
+
+1. **Layer 1 — JWT Auth, RBAC & Security Controls**: Role-based access (`ADMIN` vs `UNDERWRITER`), strict `(underwriter_id, client_id)` tenant isolation, sliding-window login rate limiting (`429`), production fail-fast guards (`ENVIRONMENT=production`), and `X-Request-ID` tracing.
+2. **Layer 2 — Hardened 4-Step PDF Onboarding & Normalized JSON Import**: Supports both direct JSON ingestion (`POST /api/clients/import-json`) and per-step PDF upload (`pypdf` + `pdfplumber` + flagged LLM fallback) with 10 MB size cap, `%PDF-` magic-byte validation, SHA-256 checksums, encrypted/scanned PDF rejection (`OCR_REQUIRED`), human extraction approval, and explicit `SKIP` flags.
+3. **Layer 3 — Deterministic 5-State Underwriting Engine**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters.
+4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Combines lexical BM25 and `models/gemini-embedding-001` dense vectors via Reciprocal Rank Fusion (`rrf_k = 10.0`), separating `global_indian_pc_rules` from tenant-isolated `client_documents` (`where={"client_id": client_id}`).
+5. **Layer 5 — Guarded LangChain LLM Orchestration**: Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs `gemini-3.8-flash` with automatic fallback to Groq `openai/gpt-oss-120b`, strips ungrounded clause citations, and locks risk tier/product/deductible/breaches to deterministic outputs.
+6. **Layer 6 — Persistent Audit Store & React Workbench**: Versioned `AssessmentAudit` snapshots, side-by-side comparison, non-destructive What-If simulation, backend-enforced `BindingCondition` workflow (`OPEN → EVIDENCE_SUBMITTED → VERIFIED / WAIVED`), JSON/Markdown/Print report exports, and live Admin rulebook governance.
+
+---
+
+## Key REST API Endpoints (`http://localhost:8000/docs`)
+
+| Category | Endpoints |
+|---|---|
+| **Auth & Health** | `POST /api/auth/login`, `GET /api/auth/me`, `GET /health`, `GET /health/live`, `GET /health/ready` |
+| **Clients & Ingestion** | `GET/POST /api/clients`, `POST /api/clients/import-json`, `POST /api/clients/{id}/steps/{1..4}/upload`, `/skip`, `/review`, `PATCH /steps/{n}` |
+| **Assessment & Workflow** | `POST /api/clients/{id}/assess`, `POST /api/clients/{id}/what-if`, `GET /api/clients/{id}/assessments`, `GET /api/clients/{id}/assessments/compare`, `GET/PATCH /api/clients/{id}/conditions` |
+| **Admin Governance** | `GET/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload`, `GET/POST /api/admin/policy-versions`, `POST /api/admin/reconcile-vectors`, `GET/POST /api/admin/users` |
+
+---
+
+## 5 Seeded Indian MSME Demo Scenarios
+
+| Scenario | IRDAI Tier | Expected Risk Tier | Key Underwriting Drivers |
+|---|---|---|---|
+| **Bengaluru IT Park Office** (`bengaluru_it_park`) | `BSUS` | **Low** | Group E, 6-yr RCC roof, valid KSFES Fire NOC, sprinklers operational, 0 claims |
+| **Mysuru Rice Mill** (`mysuru_rice_mill`) | `BLUS` | **Moderate** | Group G-2, 18-yr Metal Sheet roof, Moderate STFI, 1 electrical claim (`₹8.5L`) |
+| **Peenya Garment Unit** (`peenya_garment_unit`) | `BLUS` | **High (Conditional)** | Expired Fire NOC, 28-yr Asbestos roof (`CL-4.2`), no sprinklers, 2 claims, 20% underinsurance |
+| **Ankleshwar Chemical Godown** (`ankleshwar_chemical_godown`) | `SFSP` | **Decline** | NBC Group J chemical godown, High STFI floodplain, no sprinklers, 38-yr Asbestos roof, 3 claims |
+| **Malnad Spice Cold Storage** (`malnad_spice_cold_storage`) | `BLUS` | **High (Incomplete)** | Intentionally skips Steps 3 & 4 (`fire_noc_status=MISSING`, `claims_history=UNVERIFIED`, `insufficient_evidence=True`) |
+
+---
+
+## Verified Benchmark Results (`Docs/evaluation_report.md`)
+
+| Metric | Offline (Pure BM25) | Live Hybrid (BM25 + `gemini-embedding-001`) | VTU Synopsis Target |
+|---|---:|---:|---|
+| **Untouched Holdout Accuracy (12 cases)** | **100.0% (12/12)** | **100.0% (12/12)** | `>85%` |
+| **Development Split Accuracy (10 cases)** | **100.0% (10/10)** | **100.0% (10/10)** | `>85%` |
+| **IRDAI Product Classification Accuracy** | **100.0%** | **100.0%** | 100% |
+| **Holdout Retrieval P@3 / R@3 / MRR** | 0.333 / 0.500 / 0.542 | **0.389 / 0.556 / 0.556** | — |
+| **Dev Retrieval P@3 / R@3 / MRR** | 0.367 / 0.343 / 0.603 | **0.567 / 0.567 / 0.683** | — |
+| **Pydantic Schema Validity / Unsupported Claims** | **100.0% / 0.0%** | **100.0% / 0.0%** | Zero Schema Drift |
+| **Holdout p95 Latency** | **12.1 ms** | **1,242.5 ms (~1.24s)** | `<20s` SLA |
+
+---
+
+## Local Setup & Running
+
+### 1. Environment Configuration
+```powershell
+Copy-Item .env.example .env
+# Set GEMINI_API_KEY (and optional GROQ_API_KEY, LANGSMITH_API_KEY) inside .env
+```
+
+### 2. Backend (Python 3.11+)
 ```powershell
 python -m venv backend\venv
 .\backend\venv\Scripts\pip.exe install -r backend\requirements.txt
 .\backend\venv\Scripts\alembic.exe -c backend\alembic.ini upgrade head
-.\backend\venv\Scripts\uvicorn.exe app.main:app --app-dir backend --reload --port 8000
+.\backend\venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
-- Swagger UI: `http://localhost:8000/docs`
-- Liveness / Readiness: `http://localhost:8000/health/live`, `http://localhost:8000/health/ready`
+- Swagger UI: `http://127.0.0.1:8000/docs` | Readiness: `http://127.0.0.1:8000/health/ready`
 
-### 3. Frontend Setup (React + Vite + Tailwind)
+### 3. Frontend (Node 22+)
 ```powershell
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
-- Workbench UI: `http://localhost:5173`
+- Workbench UI: `http://127.0.0.1:5173`
 
-### 4. Demo Accounts (Development Mode When `ENABLE_DEMO_SEED=true`)
-- **Underwriter**: `priya.underwriter@omnirisk.in` / `Priya@OmniRisk2026`
-- **Admin**: `admin@omnirisk.in` / `Admin@OmniRisk2026`
-- Note: Set `ENABLE_DEMO_SEED=false`, `VITE_ENABLE_DEMO_LOGIN=false`, `ENVIRONMENT=production`, and a strong `>=32`-char `JWT_SECRET_KEY` for production deployments.
-
----
-
-## Docker Compose Deployment
-
+### 4. Docker Compose
 ```bash
 docker compose up --build
 ```
-- Backend runs on `:8000` (runs `alembic -c backend/alembic.ini upgrade head` on start and checks `/health/ready`).
-- Frontend serves built production assets via Nginx on `:5173`.
+
+### 5. Development Demo Credentials (`ENABLE_DEMO_SEED=true`)
+- **Underwriter:** `priya.underwriter@omnirisk.in` / `Priya@OmniRisk2026`
+- **Admin:** `admin@omnirisk.in` / `Admin@OmniRisk2026`
+- *Production Note:* Set `ENVIRONMENT=production`, `ENABLE_DEMO_SEED=false`, `VITE_ENABLE_DEMO_LOGIN=false`, and a strong `>=32`-character `JWT_SECRET_KEY`.
 
 ---
 
-## Verification, Benchmarking & Submission Export
-
+## Testing, Benchmarking & Documentation
 ```powershell
-# Validate 19-clause Indian P&C underwriting manual
-.\backend\venv\Scripts\python.exe backend\scripts\ingest_guidelines.py --validate-only
-
-# Run complete backend test suite
 .\backend\venv\Scripts\pytest.exe backend\tests -v
-
-# Run reproducible Dev & Holdout evaluation benchmark (outputs Docs/evaluation_report.md)
-.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py
-
-# Frontend TypeScript check & production bundle
+.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py          # Offline reproducible benchmark
+.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py --live   # Live Gemini embeddings benchmark
 cd frontend; npx tsc --noEmit; npm run build
-
-# Generate clean submission ZIP (exports/omni-risk-submission.zip)
-.\backend\venv\Scripts\python.exe scripts\export_submission.py
+.\backend\venv\Scripts\python.exe scripts\export_submission.py               # Builds exports/omni-risk-submission.zip
 ```
-
-For full architecture, rule coverage, API reference, security audit, and evaluation details, see `Docs/architecture_and_audit.md` and `Docs/evaluation_report.md`.
+- [Docs/architecture_and_audit.md](Docs/architecture_and_audit.md) — Architecture, Rule Coverage, API & Security Audit
+- [Docs/evaluation_report.md](Docs/evaluation_report.md) — Reproducible Dev & Holdout Evaluation Report
+- [Docs/final_harsh_audit.md](Docs/final_harsh_audit.md) — 100% Synopsis Traceability Matrix, Before/After Benchmarks & Viva Q&A

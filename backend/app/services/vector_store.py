@@ -415,8 +415,9 @@ class DualNamespaceVectorStore:
         product_tier: str | None = None,
         as_of_date: str | None = None,
         min_dense_score: float = 0.0,
+        lexical_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Hybrid Dense + BM25 Reciprocal Rank Fusion retrieval with batched embeddings & tier/date filtering."""
+        """Hybrid Dense + BM25 RRF retrieval (or pure BM25 when lexical_only=True, used for offline evaluation)."""
         total = self.global_collection.count()
         if total == 0 or not queries:
             return []
@@ -448,23 +449,24 @@ class DualNamespaceVectorStore:
         elig_ids = [all_ids[i] for i in eligible_indices]
 
         bm25 = _BM25Index(elig_docs)
-        query_embeddings = self.embed_texts(queries)
+        dense_res: dict[str, Any] = {"ids": [], "distances": []}
+        if not lexical_only:
+            query_embeddings = self.embed_texts(queries)
+            n_results = min(max(top_k * 2, 6), total)
+            dense_res = self.global_collection.query(
+                query_embeddings=query_embeddings,
+                n_results=n_results,
+                include=["documents", "metadatas", "distances"],
+            )
 
-        n_results = min(max(top_k * 2, 6), total)
-        dense_res = self.global_collection.query(
-            query_embeddings=query_embeddings,
-            n_results=n_results,
-            include=["documents", "metadatas", "distances"],
-        )
-
-        rrf_k = 60.0
+        rrf_k = 10.0
         best_by_clause: dict[str, dict[str, Any]] = {}
         elig_id_to_idx = {doc_id: idx for idx, doc_id in enumerate(elig_ids)}
 
         for q_idx, query_text in enumerate(queries):
             # Dense ranking map
-            q_ids = (dense_res.get("ids") or [[]])[q_idx]
-            q_dists = (dense_res.get("distances") or [[]])[q_idx]
+            q_ids = ((dense_res.get("ids") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("ids") else []
+            q_dists = ((dense_res.get("distances") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("distances") else []
             dense_scores_by_cid: dict[str, float] = {}
             dense_ranks_by_cid: dict[str, int] = {}
             rank_counter = 1
@@ -531,7 +533,9 @@ class DualNamespaceVectorStore:
                         "bm25_score": round(b_score, 4),
                     }
                 else:
-                    prev["score"] = round(prev["score"] + rrf_score, 6)
+                    hi = max(prev["score"], rrf_score)
+                    lo = min(prev["score"], rrf_score)
+                    prev["score"] = round(hi + 0.15 * lo, 6)
                     prev["dense_score"] = max(prev["dense_score"], round(d_score, 4))
                     prev["bm25_score"] = max(prev["bm25_score"], round(b_score, 4))
 

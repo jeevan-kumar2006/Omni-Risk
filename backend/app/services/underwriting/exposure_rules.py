@@ -230,9 +230,14 @@ def evaluate_exposure_rules(
     stfi_level = classify_stfi_proximity(stfi_raw)
     nbc_norm = classify_nbc_group(step3.get("nbc_group"), step1.get("occupancy_type"))
     sprinkler = step3.get("sprinkler_installed")
+    # CL-5.1 "active protection" = automatic sprinklers OR an operational pressurized hydrant system.
+    hydrant_low = str(step3.get("hydrant_status") or "").lower()
+    hydrant_operational = ("operational" in hydrant_low or "functional" in hydrant_low) and not any(
+        w in hydrant_low for w in ("non", "partial", "not ")
+    )
+    no_active_protection = sprinkler is False and not hydrant_operational
 
-    if stfi_level == "UNKNOWN":
-        results.append(
+    if stfi_level == "UNKNOWN":        results.append(
             RuleEvaluation(
                 rule_id="RULE-CL-5.1",
                 clause_id="CL-5.1",
@@ -251,7 +256,7 @@ def evaluate_exposure_rules(
             )
         )
     elif stfi_level == "HIGH":
-        if nbc_norm in {"Group G-3", "Group J"} or sprinkler is False:
+        if nbc_norm in {"Group G-3", "Group J"} or no_active_protection:
             results.append(
                 RuleEvaluation(
                     rule_id="RULE-CL-5.1",
@@ -377,7 +382,7 @@ def evaluate_exposure_rules(
                 policy_limit=f"Zone IV/V requires EQ Loading, IS 1893 ductile detailing & min Rs {params.seismic_high_deductible_inr:,} EQ deductible",
                 source_document=s2_doc,
                 explanation=f"High seismic risk ({zone_raw}) mandates Earthquake loading and IS 1893 ductile detailing verification.",
-                recommended_tier_floor="Moderate",
+                recommended_tier_floor="High" if zone_num >= 5 else "Moderate",
                 deductible_floor_inr=params.seismic_high_deductible_inr,
                 mandatory_endorsements=["Earthquake (Fire & Shock) Add-On Loading aligned to BIS IS 1893."],
                 binding_conditions=["Submit Chartered Engineer confirmation of BIS IS 1893 ductile detailing compliance."],

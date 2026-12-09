@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from app.schemas.risk_brief import GuidelineBreach, RuleEvaluation
 from app.services.underwriting.building_rules import evaluate_building_rules
+from app.services.underwriting.calculations import classify_nbc_group
 from app.services.underwriting.claims_rules import evaluate_claims_rules
 from app.services.underwriting.exposure_rules import evaluate_exposure_rules
 from app.services.underwriting.fire_rules import evaluate_fire_rules
@@ -59,7 +60,12 @@ def evaluate_underwriting_profile(
     s4 = step_payloads.get(4) or {}
 
     product, exposure_evals = evaluate_exposure_rules(s1, s2, s3, statuses.get(1, "UPLOADED"), cfg)
-    building_evals = evaluate_building_rules(s2, statuses.get(2, "UPLOADED"), cfg)
+    building_evals = evaluate_building_rules(
+        s2,
+        statuses.get(2, "UPLOADED"),
+        cfg,
+        nbc_group=classify_nbc_group(s3.get("nbc_group"), s1.get("occupancy_type")),
+    )
     fire_evals = evaluate_fire_rules(s1, s2, s3, s4, statuses.get(3, "UPLOADED"), cfg)
     occupancy_evals = evaluate_occupancy_rules(s1, s2, s3, cfg)
     claims_evals = evaluate_claims_rules(s3, s4, statuses.get(4, "UPLOADED"), cfg)
