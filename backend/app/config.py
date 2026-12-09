@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 720
 
-    # CORS (comma-separated origins for Render + Vercel readiness)
-    ALLOWED_ORIGINS: str = "http://localhost:5173"
+    # CORS (comma-separated origins for Render + Vercel + localhost/127.0.0.1 readiness)
+    ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # Upload & Document Limits
     MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB default

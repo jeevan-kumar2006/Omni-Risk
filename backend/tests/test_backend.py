@@ -128,7 +128,7 @@ def test_config_and_runtime_pins():
     assert settings.GEMINI_MODEL == "gemini-3.8-flash"
     assert settings.GROQ_MODEL == "openai/gpt-oss-120b"
     assert settings.GEMINI_EMBEDDING_MODEL == "models/gemini-embedding-001"
-    assert settings.allowed_origins_list == ["http://localhost:5173"]
+    assert "http://localhost:5173" in settings.allowed_origins_list
     assert bcrypt.__version__ == "4.0.1"
 
 
