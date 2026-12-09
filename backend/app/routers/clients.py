@@ -6,15 +6,20 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.security import get_current_user, get_owned_client
 from app.config import get_settings
 from app.database import get_db
-from app.models import AssessmentAudit, Client, ClientStepData, User
+from app.models import AssessmentAudit, BindingCondition, Client, ClientStepData, DocumentArtifact, User
 from app.schemas.risk_brief import IndianRiskBrief
 from app.schemas.steps import (
+    AssessmentComparisonResponse,
+    AssessmentHistoryItem,
+    BindingConditionOut,
+    BindingConditionUpdateRequest,
     ClientCreateRequest,
     ClientDetailResponse,
     ClientSummaryResponse,
@@ -25,6 +30,7 @@ from app.schemas.steps import (
     StepReviewRequest,
     StepSkipRequest,
     StepStateResponse,
+    WhatIfRequest,
 )
 from app.services.pdf_parser import (
     PDFProcessingError,
@@ -35,7 +41,7 @@ from app.services.pdf_parser import (
     sanitize_filename,
     validate_step_patch,
 )
-from app.services.risk_engine import run_client_risk_assessment
+from app.services.risk_engine import run_client_risk_assessment, run_what_if_assessment
 from app.services.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
@@ -94,25 +100,45 @@ def _serialize_client_detail(db: Session, client: Client) -> ClientDetailRespons
 
 @router.get("", response_model=list[ClientSummaryResponse])
 def list_clients(
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ClientSummaryResponse]:
-    query = db.query(Client)
+    base_query = db.query(Client)
     if current_user.role != "ADMIN":
-        query = query.filter(Client.underwriter_id == current_user.id)
-    clients = query.order_by(Client.created_at.asc()).all()
+        base_query = base_query.filter(Client.underwriter_id == current_user.id)
+
+    total = base_query.count()
+    response.headers["X-Total-Count"] = str(total)
+    clients = base_query.order_by(Client.created_at.asc()).offset(offset).limit(limit).all()
+    if not clients:
+        return []
+
+    client_ids = [c.id for c in clients]
+    step_rows = db.query(ClientStepData).filter(ClientStepData.client_id.in_(client_ids)).all()
+    steps_by_client: dict[str, list[ClientStepData]] = {}
+    for row in step_rows:
+        steps_by_client.setdefault(row.client_id, []).append(row)
+
+    audit_rows = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.client_id.in_(client_ids))
+        .order_by(AssessmentAudit.created_at.desc())
+        .all()
+    )
+    latest_audit_by_client: dict[str, AssessmentAudit] = {}
+    for audit in audit_rows:
+        if audit.client_id not in latest_audit_by_client:
+            latest_audit_by_client[audit.client_id] = audit
 
     summaries: list[ClientSummaryResponse] = []
     for c in clients:
-        steps = db.query(ClientStepData).filter(ClientStepData.client_id == c.id).all()
-        completed = sum(1 for s in steps if s.status in {"UPLOADED", "MANUAL", "SKIPPED"})
-        skipped = sum(1 for s in steps if s.status == "SKIPPED")
-        latest_audit = (
-            db.query(AssessmentAudit)
-            .filter(AssessmentAudit.client_id == c.id)
-            .order_by(AssessmentAudit.created_at.desc())
-            .first()
-        )
+        c_steps = steps_by_client.get(c.id, [])
+        completed = sum(1 for s in c_steps if s.status in {"UPLOADED", "MANUAL", "SKIPPED"})
+        skipped = sum(1 for s in c_steps if s.status == "SKIPPED")
+        latest_audit = latest_audit_by_client.get(c.id)
         summaries.append(
             ClientSummaryResponse(
                 id=c.id,
@@ -228,6 +254,7 @@ def delete_client(
 async def upload_step_pdf(
     step_number: int,
     file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
     client: Client = Depends(get_owned_client),
     db: Session = Depends(get_db),
 ) -> StepStateResponse:
@@ -280,6 +307,26 @@ async def upload_step_pdf(
     step_row.extracted_json = parsed_json
     step_row.extraction_metadata = extraction_meta
     step_row.vector_sync_status = "PENDING_SYNC" if settings.has_gemini_api_key else "SYNCED"
+
+    prev_art_ver = (
+        db.query(func.max(DocumentArtifact.version_number))
+        .filter(DocumentArtifact.client_id == client.id, DocumentArtifact.step_number == step_number)
+        .scalar()
+        or 0
+    )
+    db.add(
+        DocumentArtifact(
+            client_id=client.id,
+            step_number=step_number,
+            filename=filename,
+            sha256=str(file_meta.get("sha256") or ""),
+            file_size_bytes=int(file_meta.get("file_size_bytes") or len(file_bytes)),
+            page_count=int(file_meta.get("page_count") or 1),
+            ocr_required=False,
+            version_number=int(prev_art_ver) + 1,
+            uploaded_by=current_user.email,
+        )
+    )
     client.updated_at = datetime.now(timezone.utc)
     db.commit()
 
@@ -486,3 +533,235 @@ def assess_client(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/{client_id}/assessments", response_model=list[AssessmentHistoryItem])
+def list_client_assessments(
+    response: Response,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> list[AssessmentHistoryItem]:
+    """Return versioned assessment history for a client (newest first)."""
+    base_q = db.query(AssessmentAudit).filter(AssessmentAudit.client_id == client.id)
+    response.headers["X-Total-Count"] = str(base_q.count())
+    rows = (
+        base_q.order_by(AssessmentAudit.version_number.desc(), AssessmentAudit.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return [
+        AssessmentHistoryItem(
+            id=r.id,
+            client_id=r.client_id,
+            version_number=r.version_number,
+            overall_risk_tier=r.overall_risk_tier,
+            recommended_irdai_product=r.recommended_irdai_product,
+            policy_version=r.policy_version,
+            model_used=r.model_used,
+            prompt_version=r.prompt_version,
+            execution_time_ms=r.execution_time_ms,
+            created_at=r.created_at,
+            brief_json=r.brief_json,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{client_id}/assessments/compare", response_model=AssessmentComparisonResponse)
+def compare_client_assessments(
+    baseline_id: str = Query(..., min_length=1),
+    candidate_id: str = Query(..., min_length=1),
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> AssessmentComparisonResponse:
+    """Compare two persisted assessments for the same client side-by-side."""
+    base_row = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.id == baseline_id, AssessmentAudit.client_id == client.id)
+        .first()
+    )
+    cand_row = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.id == candidate_id, AssessmentAudit.client_id == client.id)
+        .first()
+    )
+    if base_row is None or cand_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or both assessment IDs were not found for this client.",
+        )
+
+    def _to_item(r: AssessmentAudit) -> AssessmentHistoryItem:
+        return AssessmentHistoryItem(
+            id=r.id,
+            client_id=r.client_id,
+            version_number=r.version_number,
+            overall_risk_tier=r.overall_risk_tier,
+            recommended_irdai_product=r.recommended_irdai_product,
+            policy_version=r.policy_version,
+            model_used=r.model_used,
+            prompt_version=r.prompt_version,
+            execution_time_ms=r.execution_time_ms,
+            created_at=r.created_at,
+            brief_json=r.brief_json,
+        )
+
+    base_breaches = {
+        b.get("clause_id")
+        for b in (base_row.brief_json or {}).get("guideline_breaches", [])
+        if b.get("clause_id")
+    }
+    cand_breaches = {
+        b.get("clause_id")
+        for b in (cand_row.brief_json or {}).get("guideline_breaches", [])
+        if b.get("clause_id")
+    }
+
+    base_rules = {
+        r.get("rule_id"): r
+        for r in (base_row.brief_json or {}).get("rule_evaluations", [])
+        if r.get("rule_id")
+    }
+    cand_rules = {
+        r.get("rule_id"): r
+        for r in (cand_row.brief_json or {}).get("rule_evaluations", [])
+        if r.get("rule_id")
+    }
+    rule_diffs: list[dict[str, Any]] = []
+    for rid in sorted(set(base_rules) | set(cand_rules)):
+        b_status = (base_rules.get(rid) or {}).get("status")
+        c_status = (cand_rules.get(rid) or {}).get("status")
+        if b_status != c_status:
+            rule_diffs.append(
+                {
+                    "rule_id": rid,
+                    "clause_id": (cand_rules.get(rid) or base_rules.get(rid) or {}).get("clause_id"),
+                    "baseline_status": b_status,
+                    "candidate_status": c_status,
+                }
+            )
+
+    return AssessmentComparisonResponse(
+        client_id=client.id,
+        baseline=_to_item(base_row),
+        candidate=_to_item(cand_row),
+        risk_tier_changed=base_row.overall_risk_tier != cand_row.overall_risk_tier,
+        product_changed=base_row.recommended_irdai_product != cand_row.recommended_irdai_product,
+        added_breaches=sorted(cand_breaches - base_breaches),
+        resolved_breaches=sorted(base_breaches - cand_breaches),
+        rule_diffs=rule_diffs,
+    )
+
+
+@router.post("/{client_id}/what-if", response_model=IndianRiskBrief)
+def simulate_what_if(
+    payload: WhatIfRequest,
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> IndianRiskBrief:
+    """Run a non-destructive in-memory what-if simulation without altering saved steps or audits."""
+    try:
+        return run_what_if_assessment(
+            db=db,
+            client=client,
+            step_overrides=payload.step_overrides,
+            run_llm=payload.run_llm,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/{client_id}/conditions", response_model=list[BindingConditionOut])
+def list_binding_conditions(
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> list[BindingConditionOut]:
+    """List persistent conditional binding requirements for a client."""
+    rows = (
+        db.query(BindingCondition)
+        .filter(BindingCondition.client_id == client.id)
+        .order_by(BindingCondition.created_at.asc())
+        .all()
+    )
+    return [
+        BindingConditionOut(
+            id=r.id,
+            client_id=r.client_id,
+            assessment_id=r.assessment_id,
+            clause_id=r.clause_id,
+            condition_text=r.condition_text,
+            status=r.status,  # type: ignore[arg-type]
+            evidence_note=r.evidence_note,
+            waiver_reason=r.waiver_reason,
+            updated_by=r.updated_by,
+            created_at=r.created_at,
+            updated_at=r.updated_at,
+        )
+        for r in rows
+    ]
+
+
+@router.patch("/{client_id}/conditions/{condition_id}", response_model=BindingConditionOut)
+def update_binding_condition(
+    condition_id: str,
+    payload: BindingConditionUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> BindingConditionOut:
+    """Advance or waive a conditional binding requirement with enforced evidence/audit trail."""
+    row = (
+        db.query(BindingCondition)
+        .filter(BindingCondition.id == condition_id, BindingCondition.client_id == client.id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Binding condition not found.")
+
+    evidence_note = (payload.evidence_note or "").strip() or (row.evidence_note or "").strip()
+    waiver_reason = (payload.waiver_reason or "").strip() or (row.waiver_reason or "").strip()
+
+    if payload.status == "VERIFIED" and row.status == "OPEN":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Cannot verify condition directly from OPEN state; submit evidence first (OPEN -> EVIDENCE_SUBMITTED -> VERIFIED).",
+        )
+    if payload.status in {"EVIDENCE_SUBMITTED", "VERIFIED"} and len(evidence_note) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A descriptive evidence_note (at least 3 characters) is required when submitting or verifying evidence.",
+        )
+    if payload.status == "WAIVED" and len(waiver_reason) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A documented waiver_reason (at least 5 characters) is required to waive a binding condition.",
+        )
+
+    row.status = payload.status
+    if payload.evidence_note is not None:
+        row.evidence_note = payload.evidence_note.strip() or None
+    if payload.waiver_reason is not None:
+        row.waiver_reason = payload.waiver_reason.strip() or None
+    row.updated_by = current_user.email
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+
+    return BindingConditionOut(
+        id=row.id,
+        client_id=row.client_id,
+        assessment_id=row.assessment_id,
+        clause_id=row.clause_id,
+        condition_text=row.condition_text,
+        status=row.status,  # type: ignore[arg-type]
+        evidence_note=row.evidence_note,
+        waiver_reason=row.waiver_reason,
+        updated_by=row.updated_by,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )

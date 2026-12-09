@@ -5,16 +5,18 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password, require_admin
 from app.database import get_db
-from app.models import AssessmentAudit, Client, User
+from app.models import AssessmentAudit, Client, ClientStepData, PolicyVersion, User
 from app.schemas.auth import UserCreate, UserResponse
+from app.schemas.steps import PolicyVersionOut, VectorReconcileResponse
 from app.services.pdf_parser import extract_pdf_text
-from app.services.underwriting.rule_registry import get_active_policy_config, update_policy_parameters
+from app.services.underwriting.rule_registry import get_active_policy_config, reset_policy_config, update_policy_parameters
 from app.services.vector_store import get_vector_store, parse_manual_markdown, parse_manual_pdf
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Guideline & User Management"])
@@ -111,8 +113,9 @@ def upsert_guideline_clause(
     clause_id: str,
     payload: GuidelineClauseUpdate,
     _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
 ) -> GuidelineClauseOut:
-    """Live-edit a single Indian P&C rule clause in ChromaDB and update validated policy parameters."""
+    """Live-edit a single Indian P&C rule clause in ChromaDB and persist validated policy parameters."""
     if payload.parameters is not None:
         try:
             update_policy_parameters(
@@ -120,6 +123,9 @@ def upsert_guideline_clause(
                 parameters=payload.parameters,
                 effective_date=payload.effective_date,
                 persist_file=False,
+                db=db,
+                updated_by=_admin.email,
+                change_note=f"Admin update on {clause_id.strip().upper()} ({payload.title})",
             )
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
@@ -156,24 +162,44 @@ def delete_guideline_clause(
 
 @router.get("/users", response_model=list[UserResponse])
 def list_users(
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[UserResponse]:
-    users = db.query(User).order_by(User.created_at.asc()).all()
-    results: list[UserResponse] = []
-    for u in users:
-        results.append(
-            UserResponse(
-                id=u.id,
-                email=u.email,
-                full_name=u.full_name,
-                role=u.role,  # type: ignore[arg-type]
-                created_at=u.created_at,
-                client_count=db.query(Client).filter(Client.underwriter_id == u.id).count(),
-                assessment_count=db.query(AssessmentAudit).filter(AssessmentAudit.underwriter_id == u.id).count(),
-            )
+    total = db.query(User).count()
+    response.headers["X-Total-Count"] = str(total)
+    users = db.query(User).order_by(User.created_at.asc()).offset(offset).limit(limit).all()
+    if not users:
+        return []
+
+    user_ids = [u.id for u in users]
+    client_counts = dict(
+        db.query(Client.underwriter_id, func.count(Client.id))
+        .filter(Client.underwriter_id.in_(user_ids))
+        .group_by(Client.underwriter_id)
+        .all()
+    )
+    assessment_counts = dict(
+        db.query(AssessmentAudit.underwriter_id, func.count(AssessmentAudit.id))
+        .filter(AssessmentAudit.underwriter_id.in_(user_ids))
+        .group_by(AssessmentAudit.underwriter_id)
+        .all()
+    )
+
+    return [
+        UserResponse(
+            id=u.id,
+            email=u.email,
+            full_name=u.full_name,
+            role=u.role,  # type: ignore[arg-type]
+            created_at=u.created_at,
+            client_count=int(client_counts.get(u.id, 0)),
+            assessment_count=int(assessment_counts.get(u.id, 0)),
         )
-    return results
+        for u in users
+    ]
 
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -202,4 +228,100 @@ def create_user(
         created_at=user.created_at,
         client_count=0,
         assessment_count=0,
+    )
+
+
+@router.get("/policy-versions", response_model=list[PolicyVersionOut])
+def list_policy_versions(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[PolicyVersionOut]:
+    """List immutable version history of authoritative underwriting policy parameters."""
+    rows = db.query(PolicyVersion).order_by(PolicyVersion.created_at.desc()).all()
+    return [
+        PolicyVersionOut(
+            id=r.id,
+            version_tag=r.version_tag,
+            effective_date=r.effective_date,
+            parameters_json=r.parameters_json,
+            change_note=r.change_note,
+            updated_by=r.updated_by,
+            is_active=r.is_active,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/policy-versions/reset", response_model=PolicyVersionOut)
+def reset_policy_parameters_endpoint(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> PolicyVersionOut:
+    """Reset active policy parameters back to authoritative manual defaults."""
+    state = reset_policy_config(persist_file=False, db=db, updated_by=_admin.email)
+    row = db.query(PolicyVersion).filter(PolicyVersion.version_tag == state.policy_version).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to persist reset policy version.")
+    return PolicyVersionOut(
+        id=row.id,
+        version_tag=row.version_tag,
+        effective_date=row.effective_date,
+        parameters_json=row.parameters_json,
+        change_note=row.change_note,
+        updated_by=row.updated_by,
+        is_active=row.is_active,
+        created_at=row.created_at,
+    )
+
+
+@router.post("/reconcile-vectors", response_model=VectorReconcileResponse)
+def reconcile_client_vectors(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> VectorReconcileResponse:
+    """Re-embed uploaded ClientStepData rows marked PENDING_SYNC or FAILED into ChromaDB."""
+    pending = (
+        db.query(ClientStepData)
+        .filter(
+            ClientStepData.status == "UPLOADED",
+            ClientStepData.vector_sync_status.in_(["PENDING_SYNC", "FAILED"]),
+        )
+        .all()
+    )
+    vs = get_vector_store()
+    reconciled = 0
+    failed = 0
+    errors: list[str] = []
+
+    client_map = {
+        c.id: c
+        for c in db.query(Client).filter(Client.id.in_([s.client_id for s in pending])).all()
+    } if pending else {}
+
+    for step in pending:
+        client = client_map.get(step.client_id)
+        if not client or not step.raw_text or not step.source_document:
+            continue
+        try:
+            vs.upsert_client_document(
+                client_id=client.id,
+                underwriter_id=client.underwriter_id,
+                step_number=step.step_number,
+                source_document=step.source_document,
+                raw_text=step.raw_text,
+            )
+            step.vector_sync_status = "SYNCED"
+            reconciled += 1
+        except Exception as exc:
+            step.vector_sync_status = "FAILED"
+            failed += 1
+            errors.append(f"client={client.id} step={step.step_number}: {exc}")
+
+    db.commit()
+    return VectorReconcileResponse(
+        checked_steps=len(pending),
+        reconciled_steps=reconciled,
+        failed_steps=failed,
+        errors=errors,
     )

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -67,6 +67,16 @@ class Client(Base):
         cascade="all, delete-orphan",
         order_by="AssessmentAudit.created_at.desc()",
     )
+    artifacts: Mapped[list["DocumentArtifact"]] = relationship(
+        back_populates="client",
+        cascade="all, delete-orphan",
+        order_by="DocumentArtifact.uploaded_at.desc()",
+    )
+    binding_conditions: Mapped[list["BindingCondition"]] = relationship(
+        back_populates="client",
+        cascade="all, delete-orphan",
+        order_by="BindingCondition.created_at.asc()",
+    )
 
 
 class ClientStepData(Base):
@@ -115,9 +125,93 @@ class AssessmentAudit(Base):
     )
     overall_risk_tier: Mapped[str] = mapped_column(String(32), nullable=False)
     recommended_irdai_product: Mapped[str] = mapped_column(String(16), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    policy_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    input_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    deterministic_findings_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    token_usage_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     brief_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     execution_time_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     client: Mapped["Client"] = relationship(back_populates="assessments")
     underwriter: Mapped["User"] = relationship(back_populates="assessments")
+    binding_conditions: Mapped[list["BindingCondition"]] = relationship(
+        back_populates="assessment",
+    )
+
+
+class DocumentArtifact(Base):
+    __tablename__ = "document_artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    client_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clients.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    step_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    ocr_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    uploaded_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    client: Mapped["Client"] = relationship(back_populates="artifacts")
+
+
+class PolicyVersion(Base):
+    __tablename__ = "policy_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    version_tag: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    effective_date: Mapped[str] = mapped_column(String(32), nullable=False)
+    parameters_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    change_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class BindingCondition(Base):
+    __tablename__ = "binding_conditions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    client_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clients.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    assessment_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("assessment_audits.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    clause_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    condition_text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="OPEN",
+    )  # OPEN | EVIDENCE_SUBMITTED | VERIFIED | WAIVED
+    evidence_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    waiver_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        onupdate=_utcnow,
+        nullable=False,
+    )
+
+    client: Mapped["Client"] = relationship(back_populates="binding_conditions")
+    assessment: Mapped["AssessmentAudit | None"] = relationship(back_populates="binding_conditions")

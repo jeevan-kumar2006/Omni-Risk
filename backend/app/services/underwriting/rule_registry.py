@@ -173,13 +173,16 @@ def update_policy_parameters(
     parameters: dict[str, Any] | None = None,
     effective_date: str | None = None,
     persist_file: bool = True,
+    db: Any | None = None,
+    updated_by: str | None = None,
+    change_note: str | None = None,
 ) -> PolicyConfigState:
     """Validate and apply structured parameter updates for a given clause_id."""
     global _ACTIVE_CONFIG
     cid = clause_id.strip().upper()
 
     with _LOCK:
-        current = get_active_policy_config()
+        current = get_active_policy_config(db=db)
         params_dict = current.parameters.model_dump()
 
         if parameters:
@@ -198,23 +201,72 @@ def update_policy_parameters(
         if effective_date:
             clause_dates[cid] = effective_date
 
+        new_version = _bump_patch_version(current.policy_version)
+        eff_date = effective_date or current.effective_date
         updated = PolicyConfigState(
-            policy_version=_bump_patch_version(current.policy_version),
-            effective_date=effective_date or current.effective_date,
+            policy_version=new_version,
+            effective_date=eff_date,
             parameters=validated_params,
             clause_effective_dates=clause_dates,
         )
         _ACTIVE_CONFIG = updated
         if persist_file:
             _persist_config(updated)
+
+        if db is not None:
+            from app.models import PolicyVersion
+
+            while db.query(PolicyVersion).filter(PolicyVersion.version_tag == new_version).first() is not None:
+                new_version = _bump_patch_version(new_version)
+            updated.policy_version = new_version
+            _ACTIVE_CONFIG = updated
+
+            db.query(PolicyVersion).filter(PolicyVersion.is_active.is_(True)).update({"is_active": False})
+            db.add(
+                PolicyVersion(
+                    version_tag=new_version,
+                    effective_date=eff_date,
+                    parameters_json=validated_params.model_dump(mode="json"),
+                    change_note=change_note or f"Updated {cid} parameters",
+                    updated_by=updated_by,
+                    is_active=True,
+                )
+            )
+            db.commit()
+
         return updated.model_copy(deep=True)
 
 
-def reset_policy_config(persist_file: bool = False) -> PolicyConfigState:
+def reset_policy_config(
+    persist_file: bool = False,
+    db: Any | None = None,
+    updated_by: str | None = None,
+) -> PolicyConfigState:
     """Reset active policy configuration to authoritative manual defaults."""
     global _ACTIVE_CONFIG
     with _LOCK:
-        _ACTIVE_CONFIG = PolicyConfigState()
+        default_state = PolicyConfigState()
+        if db is not None:
+            from app.models import PolicyVersion
+
+            current = get_active_policy_config(db=db)
+            new_version = _bump_patch_version(current.policy_version)
+            while db.query(PolicyVersion).filter(PolicyVersion.version_tag == new_version).first() is not None:
+                new_version = _bump_patch_version(new_version)
+            default_state.policy_version = new_version
+            db.query(PolicyVersion).filter(PolicyVersion.is_active.is_(True)).update({"is_active": False})
+            db.add(
+                PolicyVersion(
+                    version_tag=new_version,
+                    effective_date=default_state.effective_date,
+                    parameters_json=default_state.parameters.model_dump(mode="json"),
+                    change_note="Reset to authoritative manual defaults",
+                    updated_by=updated_by,
+                    is_active=True,
+                )
+            )
+            db.commit()
+        _ACTIVE_CONFIG = default_state
         if persist_file and POLICY_STATE_FILE.exists():
             POLICY_STATE_FILE.unlink()
         return _ACTIVE_CONFIG.model_copy(deep=True)

@@ -140,31 +140,47 @@ export function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 pt-5 border-t border-slate-200">
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
-              Quick Demo Access
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => quickLogin('priya.underwriter@omnirisk.in', 'Priya@OmniRisk2026')}
-                className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition"
-              >
-                <div className="text-xs font-semibold text-slate-800">Priya Nair</div>
-                <div className="text-[11px] text-indigo-600 font-medium">UNDERWRITER</div>
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => quickLogin('admin@omnirisk.in', 'Admin@OmniRisk2026')}
-                className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-amber-400 hover:bg-amber-50/50 transition"
-              >
-                <div className="text-xs font-semibold text-slate-800">Arjun Deshmukh</div>
-                <div className="text-[11px] text-amber-700 font-medium">ADMIN</div>
-              </button>
-            </div>
-          </div>
+          {import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true' &&
+            import.meta.env.VITE_DEMO_UNDERWRITER_EMAIL &&
+            import.meta.env.VITE_DEMO_UNDERWRITER_PASSWORD && (
+              <div className="mt-6 pt-5 border-t border-slate-200">
+                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
+                  Quick Demo Access (Development Only)
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() =>
+                      quickLogin(
+                        import.meta.env.VITE_DEMO_UNDERWRITER_EMAIL,
+                        import.meta.env.VITE_DEMO_UNDERWRITER_PASSWORD,
+                      )
+                    }
+                    className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition"
+                  >
+                    <div className="text-xs font-semibold text-slate-800">Underwriter</div>
+                    <div className="text-[11px] text-indigo-600 font-medium">UNDERWRITER</div>
+                  </button>
+                  {import.meta.env.VITE_DEMO_ADMIN_EMAIL && import.meta.env.VITE_DEMO_ADMIN_PASSWORD && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() =>
+                        quickLogin(
+                          import.meta.env.VITE_DEMO_ADMIN_EMAIL,
+                          import.meta.env.VITE_DEMO_ADMIN_PASSWORD,
+                        )
+                      }
+                      className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-amber-400 hover:bg-amber-50/50 transition"
+                    >
+                      <div className="text-xs font-semibold text-slate-800">Admin</div>
+                      <div className="text-[11px] text-amber-700 font-medium">ADMIN</div>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
         </div>
       </div>
     </div>

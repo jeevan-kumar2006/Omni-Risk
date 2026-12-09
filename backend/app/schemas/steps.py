@@ -223,3 +223,77 @@ class ClientDetailResponse(BaseModel):
 class JsonProfileImportResponse(BaseModel):
     client: ClientDetailResponse
     assessment: Optional[dict[str, Any]] = None
+
+
+class AssessmentHistoryItem(BaseModel):
+    id: str
+    client_id: str
+    version_number: int
+    overall_risk_tier: str
+    recommended_irdai_product: str
+    policy_version: Optional[str] = None
+    model_used: Optional[str] = None
+    prompt_version: Optional[str] = None
+    execution_time_ms: int
+    created_at: datetime
+    brief_json: dict[str, Any]
+
+
+class AssessmentComparisonResponse(BaseModel):
+    client_id: str
+    baseline: AssessmentHistoryItem
+    candidate: AssessmentHistoryItem
+    risk_tier_changed: bool
+    product_changed: bool
+    added_breaches: list[str] = Field(default_factory=list)
+    resolved_breaches: list[str] = Field(default_factory=list)
+    rule_diffs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WhatIfRequest(BaseModel):
+    step_overrides: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Partial step field overrides keyed by '1'..'4'. Executed non-destructively in memory.",
+    )
+    run_llm: bool = Field(
+        default=False,
+        description="When False, runs instant deterministic + RAG evidence simulation without mutating DB.",
+    )
+
+
+class BindingConditionOut(BaseModel):
+    id: str
+    client_id: str
+    assessment_id: Optional[str] = None
+    clause_id: Optional[str] = None
+    condition_text: str
+    status: Literal["OPEN", "EVIDENCE_SUBMITTED", "VERIFIED", "WAIVED"]
+    evidence_note: Optional[str] = None
+    waiver_reason: Optional[str] = None
+    updated_by: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class BindingConditionUpdateRequest(BaseModel):
+    status: Literal["OPEN", "EVIDENCE_SUBMITTED", "VERIFIED", "WAIVED"]
+    evidence_note: Optional[str] = Field(default=None, max_length=2000)
+    waiver_reason: Optional[str] = Field(default=None, max_length=2000)
+
+
+class PolicyVersionOut(BaseModel):
+    id: str
+    version_tag: str
+    effective_date: str
+    parameters_json: dict[str, Any]
+    change_note: Optional[str] = None
+    updated_by: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+
+
+class VectorReconcileResponse(BaseModel):
+    checked_steps: int
+    reconciled_steps: int
+    failed_steps: int
+    errors: list[str] = Field(default_factory=list)

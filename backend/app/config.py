@@ -3,6 +3,7 @@
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,12 +23,20 @@ class Settings(BaseSettings):
     # Backup Groq API Configuration (fallback when Gemini Flash fails)
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b"
+    LLM_TIMEOUT_SECONDS: int = 15
+    PROMPT_VERSION: str = "v2.0.0"
 
     # LangSmith Observability (Retrieval & Generation Tracing)
     LANGSMITH_TRACING: bool = True
     LANGSMITH_API_KEY: str = ""
     LANGSMITH_PROJECT: str = "omni-risk"
     LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
+
+    # Environment & Security Controls
+    ENVIRONMENT: Literal["development", "test", "production"] = "development"
+    ENABLE_DEMO_SEED: bool = True
+    AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = 10
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: int = 300
 
     # JWT Auth Configuration
     JWT_SECRET_KEY: str = "dev-omni-risk-secret-change-in-production-32bytes"
@@ -104,6 +113,30 @@ class Settings(BaseSettings):
     @property
     def uploads_dir(self) -> Path:
         return PROJECT_ROOT / "data" / "uploads"
+
+    def validate_security_config(self) -> None:
+        """Fail fast in production when insecure defaults or bundled demo credentials are enabled."""
+        if self.ENVIRONMENT != "production":
+            return
+        weak_secrets = {
+            "",
+            "dev-omni-risk-secret-change-in-production-32bytes",
+            "replace-with-a-strong-random-32-char-secret-key",
+            "changeme",
+            "secret",
+        }
+        secret = (self.JWT_SECRET_KEY or "").strip()
+        if len(secret) < 32 or secret in weak_secrets:
+            raise RuntimeError(
+                "SECURITY ERROR: Production startup blocked — JWT_SECRET_KEY must be a non-default secret >= 32 characters."
+            )
+        if self.ENABLE_DEMO_SEED and (
+            self.ADMIN_PASSWORD == "Admin@OmniRisk2026"
+            or self.UNDERWRITER_PASSWORD == "Priya@OmniRisk2026"
+        ):
+            raise RuntimeError(
+                "SECURITY ERROR: Production startup blocked — disable ENABLE_DEMO_SEED or change default demo passwords."
+            )
 
 
 @lru_cache

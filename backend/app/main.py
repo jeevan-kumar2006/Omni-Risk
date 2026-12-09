@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 # Ensure backend root is importable when launched as `uvicorn app.main:app` from repo root or backend/
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -38,6 +41,7 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    settings.validate_security_config()
     langsmith_enabled = configure_langsmith(settings)
     logger.info("LangSmith tracing enabled=%s (project=%s)", langsmith_enabled, settings.LANGSMITH_PROJECT)
     app = FastAPI(
@@ -54,13 +58,83 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.allowed_origins_list,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Total-Count", "X-Request-ID"],
     )
+
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = req_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        req_id = getattr(request.state, "request_id", None)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "detail": exc.detail,
+                "error": {
+                    "code": f"HTTP_{exc.status_code}",
+                    "message": exc.detail if isinstance(exc.detail, str) else "Request error",
+                    "request_id": req_id,
+                },
+            },
+            headers={"X-Request-ID": req_id} if req_id else None,
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        req_id = getattr(request.state, "request_id", None)
+        logger.exception("Unhandled server exception (request_id=%s): %s", req_id, exc)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": "Internal server error.",
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "Internal server error.",
+                    "request_id": req_id,
+                },
+            },
+            headers={"X-Request-ID": req_id} if req_id else None,
+        )
 
     app.include_router(auth.router)
     app.include_router(clients.router)
     app.include_router(admin.router)
+
+    @app.get("/health/live", tags=["Health"])
+    def health_live():
+        return {"status": "live"}
+
+    @app.get("/health/ready", tags=["Health"])
+    def health_ready():
+        db_ok = False
+        chroma_ok = False
+        db = db_module.SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+            db_ok = True
+        except Exception as exc:
+            logger.error("Readiness DB check failed: %s", exc)
+        finally:
+            db.close()
+
+        try:
+            vs = get_vector_store()
+            _ = vs.global_count()
+            chroma_ok = True
+        except Exception as exc:
+            logger.error("Readiness ChromaDB check failed: %s", exc)
+
+        ready = db_ok and chroma_ok
+        payload = {"status": "ready" if ready else "degraded", "database": db_ok, "vector_store": chroma_ok}
+        return JSONResponse(status_code=200 if ready else 503, content=payload)
 
     @app.get("/health", tags=["Health"])
     def health_check():

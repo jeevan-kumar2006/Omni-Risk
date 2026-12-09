@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { apiClient, getStoredToken, setStoredToken } from '../api/client';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiClient, getStoredToken, setOnUnauthorizedHandler, setStoredToken } from '../api/client';
 import type { User } from '../types/omniRisk';
 
 interface AuthContextValue {
@@ -14,6 +14,16 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const logout = useCallback(() => {
+    setStoredToken(null);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    setOnUnauthorizedHandler(() => logout());
+    return () => setOnUnauthorizedHandler(null);
+  }, [logout]);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -36,11 +46,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredToken(res.access_token);
     setUser(res.user);
     return res.user;
-  };
-
-  const logout = () => {
-    setStoredToken(null);
-    setUser(null);
   };
 
   return (
