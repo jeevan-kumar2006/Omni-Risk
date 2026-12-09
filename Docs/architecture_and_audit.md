@@ -1,0 +1,123 @@
+# Omni-Risk — Architecture, Compliance Traceability, API & Security Audit
+
+---
+
+## 1. Authoritative Requirements Traceability Matrix
+
+- **Authoritative Sources Checked**:
+  1. `Docs/Omni Risk — Project & Domain Guide.pdf`: Present and verified. Establishes 6-layer architecture, India-exclusive P&C domain rules (BSUS/BLUS/SFSP/IAR, GSTIN, State Fire NOC, BIS IS 1893, STFI/RSMD, NBC Part 4), split-pipeline `<20s` SLA (`<10s` risk synthesis), 4-step PDF onboarding + `SKIP`, and live Admin rule updates.
+  2. `Docs/Mini-Project-ps-synopsis.pdf`: **Not present** in repository. Any external institutional metric (such as an external `>85%` accuracy clause) is unverified in repository documents and is never claimed.
+  3. `data/manuals/indian_commercial_pc_manual.md`: Authoritative 19-clause Indian Commercial P&C rule manual (`CL-1.1` through `CL-7.4`).
+
+| Requirement | Implementation Location | Verification Tests | Status |
+|---|---|---|---|
+| Normalized JSON & 4-Step PDF Ingestion | `backend/app/routers/clients.py`, `pdf_parser.py`, `schemas/steps.py` | `test_ingestion.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
+| PDF Hardening (Magic Bytes, Size Cap, Encrypted/Scanned) | `pdf_parser.py` (`extract_pdf_with_metadata`) | `test_ingestion.py` | **IMPLEMENTED & VERIFIED** |
+| Deterministic 5-State Underwriting Engine | `backend/app/services/underwriting/` (`8` modules) | `test_underwriting.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
+| Zero-Code Dynamic Policy Configuration | `rule_registry.py`, `admin.py`, `PolicyVersion` ORM | `test_underwriting.py`, `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
+| Hybrid BM25 + Dense Dual-Namespace RAG | `vector_store.py`, `query_builder.py` | `test_rag.py` | **IMPLEMENTED & VERIFIED** |
+| Structured Pydantic Output & Hallucination Guardrails | `llm_client.py`, `risk_engine.py`, `risk_brief.py` | `test_llm_guardrails.py`, `test_adversarial.py` | **IMPLEMENTED & VERIFIED** |
+| Persistent Assessments, Conditions, & What-If | `models.py`, `alembic/`, `clients.py` | `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
+| Production Security Controls & Tenant Isolation | `config.py`, `auth.py`, `security.py` | `test_security.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
+| Complete Underwriter & Admin React UI | `frontend/src/` | `npx tsc --noEmit`, `npm run build` | **IMPLEMENTED & VERIFIED** |
+
+---
+
+## 2. Final 6-Layer Architecture & Data Flow
+
+```text
+Applicant Input (4-Step PDF Upload | Normalized JSON Import | Skip / Manual Entry)
+   │
+   ▼
+Layer 1 & 2: FastAPI Validation, Magic-Byte/Size/Checksum PDF Hardening, Tri-State Parser
+   ├──► SQLite (WAL Mode, Alembic Managed): ClientStepData + DocumentArtifact + extraction_metadata
+   └──► ChromaDB `client_documents`: Chunked + page-indexed text isolated by `client_id`
+   │
+   ▼ (Split-Pipeline Risk Assessment — Zero PDF Re-Parsing)
+Layer 3: Deterministic Underwriting Engine (`backend/app/services/underwriting/`)
+   ├── Loads active `PolicyVersion` parameters (`CL-1.1`..`CL-7.4`)
+   └── Computes PASS / BREACH / UNKNOWN / NOT_APPLICABLE / INSUFFICIENT_EVIDENCE, Tier Floor, Deductible
+   │
+   ▼
+Layer 4: Attribute-Driven Hybrid Query Builder + Dual-Namespace ChromaDB (BM25 + Dense RRF)
+   ├── Queries `global_indian_pc_rules` (product_tier & effective_date filtered)
+   └── Queries `client_documents` (`where={"client_id": client_id}`)
+   │
+   ▼
+Layer 5: Grounded LLM Synthesis + Multi-Axis Guardrails (`llm_client.py` + `risk_engine.py`)
+   ├── Wraps untrusted applicant JSON/snippets inside `<untrusted_applicant_data>` with directive filtering
+   ├── Calls `gemini-3.8-flash` (timeout=15s) -> fallback `openai/gpt-oss-120b` (Groq) -> LangSmith traced
+   └── Strips ungrounded `CL-x.y` citations; locks tier/product/deductible/breaches to deterministic engine
+   │
+   ▼
+Layer 6: Versioned `AssessmentAudit` + Persistent `BindingCondition` + React Underwriter Workbench
+```
+
+---
+
+## 3. Underwriting Rule Coverage Matrix (`indian_commercial_pc_manual.md`)
+
+| Clause ID | Domain Rule | Rule Module | Tier / Impact |
+|---|---|---|---|
+| `CL-1.1` | IRDAI Product Tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`) & Base Deductibles | `exposure_rules.py` | Maps RV + deductible floor |
+| `CL-1.2` | Underinsurance Tolerance (`15%` BSUS/BLUS, `10%` SFSP/IAR) | `exposure_rules.py` | Breach -> `High` + CE revision |
+| `CL-1.3` | 15-char GSTIN State Code & 6-digit PIN Verification | `exposure_rules.py` | Invalid KYC -> Breach (`High`) |
+| `CL-2.1` | NBC 2016 Part 4 Occupancy Group Grading (`E`, `F`, `G-1..3`, `H`, `J`) | `occupancy_rules.py` | Sets baseline floor (`Low`/`Moderate`/`High`) |
+| `CL-2.2` | Group J Hazardous Chemical Godown Restrictions | `occupancy_rules.py` | No sprinkler / invalid NOC / High STFI -> `Decline` |
+| `CL-2.3` | Agro-Processing, Rice Mills & Cold Storage Controls | `occupancy_rules.py` | Adds spontaneous combustion / PUF endorsements |
+| `CL-3.1` | State Fire Department NOC Validity | `fire_rules.py` | `EXPIRED` / `MISSING` -> min `High` |
+| `CL-3.2` | Automatic Sprinklers (`>10,000 sq.ft.` Groups G-2/G-3/H/J) | `fire_rules.py` | Missing w/ multi-claims or bad NOC -> `High` |
+| `CL-3.3` | CEA Electrical Safety Audit (`> Rs 5 Cr` industrial or elec claims) | `fire_rules.py` | Breach elevates risk tier by one level |
+| `CL-4.1` | Roof Construction Material Grading (RCC vs Metal Sheet / Asbestos) | `building_rules.py` | +10% STFI loading for 15–25yr Non-RCC in Mod/High STFI |
+| `CL-4.2` | Industrial Non-RCC Roof Age Limits (`<=25` std, `26–35` High, `>35` Decline) | `building_rules.py` | Dynamic `non_rcc_max_age_years` parameter |
+| `CL-5.1` | STFI Proximity & Floodplain Decline/Loadings | `exposure_rules.py` | High STFI + Group G-3/J or no sprinkler -> `Decline` |
+| `CL-5.2` | BIS IS 1893 Seismic Zones (II – V) | `exposure_rules.py` | Zone IV/V ductile detailing + EQ excess |
+| `CL-6.1` | 3-Year Prior Claims Frequency & Severity | `claims_rules.py` | `>=3` claims or `> Rs 1 Cr` -> `Decline`; `>1` no sprinkler -> `High` |
+| `CL-6.2` | RSMD & Electrical Short-Circuit Peril Warranties | `claims_rules.py` | Security / CEA thermography endorsements |
+| `CL-7.1`..`7.4` | Governance for Skipped Steps 1–4 (`UNVERIFIED` / `SKIPPED` / `MISSING`) | Across modules | Prevents `Low`, enforces `>= Rs 10,000` floor on Step 4 skip |
+
+---
+
+## 4. REST API Summary
+
+- **Auth**: `POST /api/auth/login` (sliding-window rate limited), `GET /api/auth/me`
+- **Clients & Onboarding**: `GET /api/clients` (paginated + `X-Total-Count`), `POST /api/clients`, `POST /api/clients/import-json`, `GET/DELETE /api/clients/{id}`, `POST /steps/{n}/upload`, `POST /steps/{n}/review`, `POST /steps/{n}/skip`, `PATCH /steps/{n}`
+- **Assessment, History, What-If & Conditions**:
+  - `POST /api/clients/{id}/assess`
+  - `POST /api/clients/{id}/what-if` (non-destructive simulation)
+  - `GET /api/clients/{id}/assessments` & `GET /api/clients/{id}/assessments/compare?baseline_id=...&candidate_id=...`
+  - `GET /api/clients/{id}/conditions` & `PATCH /api/clients/{id}/conditions/{cond_id}` (`OPEN -> EVIDENCE_SUBMITTED -> VERIFIED / WAIVED`)
+- **Admin Governance**: `GET/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload`, `GET/POST /api/admin/users`, `GET /api/admin/policy-versions`, `POST /api/admin/policy-versions/reset`, `POST /api/admin/reconcile-vectors`
+- **Observability**: `GET /health`, `GET /health/live`, `GET /health/ready` (`X-Request-ID` on all responses)
+
+---
+
+## 5. Security Audit & Dependency Scan Results
+
+1. **Authentication & Secret Management**:
+   - Production fail-fast guard (`Settings.validate_security_config()`) blocks startup when `ENVIRONMENT=production` uses the development `JWT_SECRET_KEY` (`<32` chars or known placeholder) or leaves `ENABLE_DEMO_SEED=true` with default demo passwords.
+   - Demo quick-login buttons are omitted from frontend production bundles unless `VITE_ENABLE_DEMO_LOGIN=true` with explicit dev env vars.
+   - JWT tokens moved from `localStorage` to `sessionStorage` with automatic `401` logout handling. *Residual XSS Consideration*: `sessionStorage` still remains readable by same-origin scripts if an XSS vulnerability were introduced; production deployments behind HTTPS should enforce a strict Content-Security-Policy (CSP) or migrate to `HttpOnly; SameSite=Lax` cookies.
+2. **Brute-Force, Injection, & Upload Protection**:
+   - IP-based sliding-window login rate limiter (`429 Too Many Requests`).
+   - 10 MB PDF size cap, `%PDF-` magic-byte check, password-encrypted & scanned image-only PDF detection, sanitized filenames.
+   - Untrusted document text fenced inside `<untrusted_applicant_data>` with directive sanitization.
+3. **Dependency Audit Results (Observed)**:
+   - `npm audit` (`frontend/`): **`0` known vulnerabilities**.
+   - `pip-audit --local` (`backend/venv`): Reported `5` known advisories on `chromadb 1.5.9` (`PYSEC-2026-311` x2, `PYSEC-2026-3813`, `PYSEC-2026-3814`, `PYSEC-2026-3815`) with **no published upstream fix version** at scan time (`Fix Versions` empty). All other Python packages had `0` reported vulnerabilities.
+
+---
+
+## 6. Database Evaluation (SQLite WAL vs PostgreSQL)
+
+- Local and single-node deployments use **SQLite in WAL mode (`busy_timeout=5000`)** managed via **Alembic** (`backend/alembic.ini`).
+- Both `backend/app/database.py` and `backend/alembic/env.py` support `postgresql+psycopg://` `DATABASE_URL` directly via SQLAlchemy 2.0 + Alembic batch-compatible migrations, enabling horizontal scaling when concurrent write load outgrows single-instance SQLite without code changes.
+
+---
+
+## 7. Known Limitations
+
+1. **Scanned/Image-Only PDFs**: Scanned PDFs lacking an embedded text layer are explicitly detected and rejected (`HTTP 422 OCR_REQUIRED`) rather than silently succeeding with empty attributes; OCR (e.g., Tesseract / Vision OCR) is not enabled in the default runtime to keep deployment lightweight.
+2. **Single-Process Login Rate Limiter**: The in-memory sliding-window rate limiter protects single-instance deployments; multi-worker horizontal scaling should back this with Redis.
+3. **BIS Zone V Policy Refinement (`CL-5.2`)**: Holdout case `HOLD-11` highlighted that `indian_commercial_pc_manual.md` groups BIS `Zone IV` and `Zone V` together without specifying a separate `High` risk tier floor for `Zone V`.
+4. **Demo Scenario Integrity**: `malnad_spice_cold_storage` intentionally preserves skipped Steps 3 & 4 (`fire_noc_status="MISSING"`, `claims_history="UNVERIFIED"`) to demonstrate explicit missing-data handling.

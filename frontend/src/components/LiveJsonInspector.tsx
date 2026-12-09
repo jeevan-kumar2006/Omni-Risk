@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Code2, Play, RotateCcw } from 'lucide-react';
+import { Beaker, Code2, Play, RotateCcw } from 'lucide-react';
 import { apiClient } from '../api/client';
-import type { ClientDetail } from '../types/omniRisk';
+import type { ClientDetail, IndianRiskBrief } from '../types/omniRisk';
 
 interface LiveJsonInspectorProps {
   client: ClientDetail;
   onUpdatedAndReassessed: () => Promise<void>;
   onRunAssessment: () => Promise<void>;
+  onSimulatedWhatIf: (simulatedBrief: IndianRiskBrief) => void;
   assessing: boolean;
 }
 
@@ -14,11 +15,13 @@ export function LiveJsonInspector({
   client,
   onUpdatedAndReassessed,
   onRunAssessment,
+  onSimulatedWhatIf,
   assessing,
 }: LiveJsonInspectorProps) {
   const [selectedStep, setSelectedStep] = useState<number>(2);
   const [jsonText, setJsonText] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -34,22 +37,43 @@ export function LiveJsonInspector({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client.id, selectedStep, client.updated_at]);
 
+  const parseJsonInput = (): Record<string, unknown> | null => {
+    try {
+      return JSON.parse(jsonText) as Record<string, unknown>;
+    } catch {
+      setErrorMsg('Invalid JSON syntax. Please check braces, quotes, and commas.');
+      return null;
+    }
+  };
+
+  const handleSimulateWhatIf = async () => {
+    setErrorMsg(null);
+    setSavedNotice(null);
+    const parsed = parseJsonInput();
+    if (!parsed) return;
+
+    setSimulating(true);
+    try {
+      const sim = await apiClient.simulateWhatIf(client.id, { [String(selectedStep)]: parsed }, false);
+      onSimulatedWhatIf(sim);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'What-if simulation failed validation');
+    } finally {
+      setSimulating(false);
+    }
+  };
+
   const handleSaveAndAssess = async () => {
     setErrorMsg(null);
     setSavedNotice(null);
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(jsonText);
-    } catch {
-      setErrorMsg('Invalid JSON syntax. Please check braces, quotes, and commas.');
-      return;
-    }
+    const parsed = parseJsonInput();
+    if (!parsed) return;
 
     setSaving(true);
     try {
       await apiClient.patchStep(client.id, selectedStep, parsed);
       await onUpdatedAndReassessed();
-      setSavedNotice(`Step ${selectedStep} updated in SQLite. Running <10s re-assessment...`);
+      setSavedNotice(`Step ${selectedStep} updated in SQLite. Running re-assessment...`);
       await onRunAssessment();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to patch step JSON');
@@ -68,7 +92,7 @@ export function LiveJsonInspector({
           <div>
             <h3 className="text-sm font-bold text-slate-900">Live What-If JSON Inspector</h3>
             <p className="text-xs text-slate-500">
-              Edit extracted attributes (e.g., change <code className="font-mono bg-slate-100 px-1 rounded">building_age_years</code> from 6 to 30) and watch the Risk Tier shift in real time.
+              Preview deterministic risk changes without saving (<em>Simulate What-If</em>), or persist edits to SQLite.
             </p>
           </div>
         </div>
@@ -110,7 +134,7 @@ export function LiveJsonInspector({
         </div>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => loadStepText(selectedStep)}
@@ -120,15 +144,27 @@ export function LiveJsonInspector({
           Reset Edits
         </button>
 
-        <button
-          type="button"
-          disabled={saving || assessing}
-          onClick={() => void handleSaveAndAssess()}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold transition"
-        >
-          <Play className="w-3.5 h-3.5" />
-          {saving || assessing ? 'Re-Evaluating...' : 'Save JSON & Re-Run Assessment'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={simulating || saving || assessing}
+            onClick={() => void handleSimulateWhatIf()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-800 text-xs font-semibold transition"
+          >
+            <Beaker className="w-3.5 h-3.5" />
+            {simulating ? 'Simulating...' : 'Simulate What-If (Non-Destructive)'}
+          </button>
+
+          <button
+            type="button"
+            disabled={saving || assessing || simulating}
+            onClick={() => void handleSaveAndAssess()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold transition"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {saving || assessing ? 'Re-Evaluating...' : 'Save JSON & Re-Run Assessment'}
+          </button>
+        </div>
       </div>
     </div>
   );

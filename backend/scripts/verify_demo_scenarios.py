@@ -131,6 +131,7 @@ def main() -> int:
                     "effective_date": cl_42["effective_date"],
                     "source_document": cl_42["source_document"],
                     "document": updated_doc,
+                    "parameters": {"non_rcc_max_age_years": 15},
                 },
             )
             _assert(upd.status_code == 200, f"Admin PUT CL-4.2 failed: {upd.text}")
@@ -150,6 +151,7 @@ def main() -> int:
                     "effective_date": cl_42["effective_date"],
                     "source_document": cl_42["source_document"],
                     "document": cl_42["document"],
+                    "parameters": {"non_rcc_max_age_years": 25},
                 },
             )
 

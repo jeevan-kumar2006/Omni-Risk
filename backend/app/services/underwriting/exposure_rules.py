@@ -155,7 +155,7 @@ def evaluate_exposure_rules(
                 policy_limit=f"Max {tolerance:.1f}% underinsurance tolerance under {product}",
                 source_document=s1_doc,
                 explanation=f"Declared Sum Insured is {underins_pct:.2f}% below Reinstatement Value, exceeding the {tolerance:.1f}% limit.",
-                recommended_tier_floor="High" if underins_pct >= 20.0 else "Moderate",
+                recommended_tier_floor="High",
                 mandatory_endorsements=["Agreed Value / Reinstatement Value Clause strictly after Sum Insured revision."],
                 binding_conditions=[
                     "Commission Chartered Engineer (CE) Reinstatement Value Survey and revise Sum Insured to >= 90%-100% of reinstatement cost."

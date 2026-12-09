@@ -4,14 +4,19 @@ import {
   Code2,
   ExternalLink,
   FileCheck2,
+  FileJson,
+  History,
   LogOut,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { API_BASE_URL, apiClient } from '../api/client';
+import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
+import { JsonImportModal } from '../components/JsonImportModal';
 import { LiveJsonInspector } from '../components/LiveJsonInspector';
 import { OnboardingWizard } from '../components/OnboardingWizard';
 import { PolicyEvidencePanel } from '../components/PolicyEvidencePanel';
@@ -31,13 +36,30 @@ export function UnderwriterWorkbench() {
   const [clients, setClients] = useState<ClientSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [clientDetail, setClientDetail] = useState<ClientDetail | null>(null);
-  const [activeTab, setActiveTab] = useState<'scorecard' | 'onboarding' | 'inspector'>('scorecard');
+  const [activeTab, setActiveTab] = useState<'scorecard' | 'onboarding' | 'inspector' | 'history'>('scorecard');
   const [brief, setBrief] = useState<IndianRiskBrief | null>(null);
+  const [isWhatIfPreview, setIsWhatIfPreview] = useState(false);
+  const [highlightedClauseId, setHighlightedClauseId] = useState<string | null>(null);
   const [assessing, setAssessing] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [loadingClients, setLoadingClients] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [showJsonImport, setShowJsonImport] = useState(false);
+  const [confirmDeleteClient, setConfirmDeleteClient] = useState<ClientSummary | null>(null);
   const [newClientName, setNewClientName] = useState('');
+
+  useEffect(() => {
+    if (!assessing) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec((Date.now() - startedAt) / 1000);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [assessing]);
 
   const refreshClients = async (selectId?: string) => {
     const list = await apiClient.listClients();
@@ -52,6 +74,8 @@ export function UnderwriterWorkbench() {
 
   const loadClientDetail = async (id: string) => {
     setErrorMsg(null);
+    setHighlightedClauseId(null);
+    setIsWhatIfPreview(false);
     const detail = await apiClient.getClient(id);
     setClientDetail(detail);
     setBrief(detail.latest_assessment || null);
@@ -90,9 +114,11 @@ export function UnderwriterWorkbench() {
     }
   };
 
-  const handleDeleteClient = async (id: string) => {
+  const handleConfirmDeleteClient = async () => {
+    if (!confirmDeleteClient) return;
     try {
-      await apiClient.deleteClient(id);
+      await apiClient.deleteClient(confirmDeleteClient.id);
+      setConfirmDeleteClient(null);
       await refreshClients();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not delete client');
@@ -103,8 +129,10 @@ export function UnderwriterWorkbench() {
     if (!clientDetail) return;
     setAssessing(true);
     setErrorMsg(null);
+    setHighlightedClauseId(null);
     try {
       const result = await apiClient.assessClient(clientDetail.id);
+      setIsWhatIfPreview(false);
       setBrief(result);
       setActiveTab('scorecard');
       await refreshClients(clientDetail.id);
@@ -118,7 +146,7 @@ export function UnderwriterWorkbench() {
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
       {/* Top Navbar */}
-      <header className="bg-slate-900 text-white px-6 py-3 flex items-center justify-between border-b border-slate-800">
+      <header className="bg-slate-900 text-white px-6 py-3 flex items-center justify-between border-b border-slate-800 print:hidden">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-indigo-600 rounded-lg">
             <ShieldCheck className="w-5 h-5" />
@@ -159,18 +187,28 @@ export function UnderwriterWorkbench() {
 
       <div className="flex-1 flex flex-col md:flex-row max-w-[1600px] w-full mx-auto">
         {/* Left Sidebar — Isolated Client Workspaces */}
-        <aside className="w-full md:w-80 bg-white border-r border-slate-200 p-4 flex flex-col shrink-0">
-          <div className="flex items-center justify-between mb-3">
+        <aside className="w-full md:w-80 bg-white border-r border-slate-200 p-4 flex flex-col shrink-0 print:hidden">
+          <div className="flex items-center justify-between mb-3 gap-1.5">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              My Indian Clients ({clients.length})
+              Clients ({clients.length})
             </h2>
-            <button
-              type="button"
-              onClick={() => setShowNewModal(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> New Client
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowJsonImport(true)}
+                title="Import Normalized Profile JSON"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
+              >
+                <FileJson className="w-3.5 h-3.5" /> JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> New
+              </button>
+            </div>
           </div>
 
           {loadingClients ? (
@@ -196,7 +234,7 @@ export function UnderwriterWorkbench() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleDeleteClient(c.id);
+                            setConfirmDeleteClient(c);
                           }}
                           className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600"
                           title="Delete custom client"
@@ -236,28 +274,43 @@ export function UnderwriterWorkbench() {
         {/* Main Workspace */}
         <main className="flex-1 p-5 space-y-5 overflow-y-auto">
           {errorMsg && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
-              {errorMsg}
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              {clientDetail && (
+                <button
+                  type="button"
+                  onClick={() => void handleRunAssessment()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-800 text-white font-semibold shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry
+                </button>
+              )}
             </div>
           )}
 
           {clientDetail ? (
             <>
               {/* Client Action Bar */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 print:hidden">
                 <div>
                   <div className="flex items-center gap-2">
                     <Building className="w-4 h-4 text-indigo-600" />
                     <h1 className="text-lg font-bold text-slate-900">{clientDetail.display_name}</h1>
                   </div>
                   <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-500">
-                    <span>Client ID: <code className="font-mono">{clientDetail.id.slice(0, 8)}</code></span>
-                    {clientDetail.slug && <span>Scenario: <code className="font-mono">{clientDetail.slug}</code></span>}
+                    <span>
+                      Client ID: <code className="font-mono">{clientDetail.id.slice(0, 8)}</code>
+                    </span>
+                    {clientDetail.slug && (
+                      <span>
+                        Scenario: <code className="font-mono">{clientDetail.slug}</code>
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <div className="inline-flex bg-slate-100 p-1 rounded-lg">
+                  <div className="inline-flex bg-slate-100 p-1 rounded-lg flex-wrap">
                     <button
                       type="button"
                       onClick={() => setActiveTab('scorecard')}
@@ -265,7 +318,7 @@ export function UnderwriterWorkbench() {
                         activeTab === 'scorecard' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                       }`}
                     >
-                      <Sparkles className="w-3.5 h-3.5" /> Risk Scorecard
+                      <Sparkles className="w-3.5 h-3.5" /> Scorecard
                     </button>
                     <button
                       type="button"
@@ -274,7 +327,7 @@ export function UnderwriterWorkbench() {
                         activeTab === 'onboarding' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                       }`}
                     >
-                      <FileCheck2 className="w-3.5 h-3.5" /> 4-Step Docs &amp; Skip
+                      <FileCheck2 className="w-3.5 h-3.5" /> 4-Step Docs
                     </button>
                     <button
                       type="button"
@@ -285,6 +338,15 @@ export function UnderwriterWorkbench() {
                     >
                       <Code2 className="w-3.5 h-3.5" /> Live JSON
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('history')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+                        activeTab === 'history' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      }`}
+                    >
+                      <History className="w-3.5 h-3.5" /> History
+                    </button>
                   </div>
 
                   <button
@@ -294,7 +356,7 @@ export function UnderwriterWorkbench() {
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    {assessing ? 'Synthesizing Brief...' : 'Run Risk Assessment (<20s)'}
+                    {assessing ? `Assessing (${elapsedSec.toFixed(1)}s)...` : 'Run Risk Assessment (<20s)'}
                   </button>
                 </div>
               </div>
@@ -319,30 +381,53 @@ export function UnderwriterWorkbench() {
                         await loadClientDetail(clientDetail.id);
                       }}
                       onRunAssessment={handleRunAssessment}
+                      onSimulatedWhatIf={(simBrief) => {
+                        setIsWhatIfPreview(true);
+                        setBrief(simBrief);
+                        setActiveTab('scorecard');
+                      }}
                       assessing={assessing}
+                    />
+                  )}
+
+                  {activeTab === 'history' && (
+                    <AssessmentHistoryPanel
+                      clientId={clientDetail.id}
+                      onLoadBrief={(histBrief) => {
+                        setIsWhatIfPreview(false);
+                        setBrief(histBrief);
+                        setActiveTab('scorecard');
+                      }}
                     />
                   )}
 
                   {activeTab === 'scorecard' &&
                     (brief ? (
-                      <RiskScorecard brief={brief} />
+                      <RiskScorecard
+                        clientId={clientDetail.id}
+                        clientName={clientDetail.display_name}
+                        brief={brief}
+                        isWhatIfPreview={isWhatIfPreview}
+                        onSelectClause={(cid) => setHighlightedClauseId(cid)}
+                      />
                     ) : (
                       <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3">
                         <Sparkles className="w-8 h-8 text-indigo-500 mx-auto" />
                         <h3 className="text-base font-bold text-slate-900">Ready for Pre-Underwriting Triage</h3>
                         <p className="text-xs text-slate-500 max-w-md mx-auto">
                           Pre-extracted Step 1–4 JSON attributes are loaded. Click{' '}
-                          <strong>Run Risk Assessment (&lt;20s)</strong> to query both ChromaDB namespaces and generate a
-                          Pydantic-validated Indian Risk Brief.
+                          <strong>Run Risk Assessment (&lt;20s)</strong> to evaluate deterministic policy rules, query
+                          both ChromaDB namespaces, and generate a validated Indian Risk Brief.
                         </p>
                       </div>
                     ))}
                 </div>
 
-                <div className="xl:col-span-4">
+                <div className="xl:col-span-4 print:hidden">
                   <PolicyEvidencePanel
                     clauses={brief?.retrieved_evidence || []}
                     clientSnippets={brief?.client_evidence_snippets || []}
+                    highlightedClauseId={highlightedClauseId}
                   />
                 </div>
               </div>
@@ -393,6 +478,52 @@ export function UnderwriterWorkbench() {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {confirmDeleteClient && (
+        <div className="fixed inset-0 bg-slate-950/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">Confirm Workspace Deletion</h3>
+            <p className="text-xs text-slate-600">
+              Are you sure you want to permanently delete{' '}
+              <strong>{confirmDeleteClient.display_name}</strong> along with all parsed steps, assessment audits, and
+              binding conditions?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteClient(null)}
+                className="px-3 py-2 text-xs font-semibold text-slate-600 rounded-lg border border-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteClient()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+              >
+                Delete Workspace
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showJsonImport && (
+        <JsonImportModal
+          onClose={() => setShowJsonImport(false)}
+          onImported={async (res) => {
+            await refreshClients(res.client.id);
+            setClientDetail(res.client);
+            if (res.assessment) {
+              setBrief(res.assessment);
+              setActiveTab('scorecard');
+            } else {
+              setActiveTab('onboarding');
+            }
+          }}
+        />
       )}
     </div>
   );

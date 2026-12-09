@@ -1,8 +1,15 @@
 import type {
+  AssessmentComparison,
+  AssessmentHistoryItem,
+  BindingCondition,
+  BindingConditionStatus,
   ClientDetail,
   ClientSummary,
   GuidelineClause,
   IndianRiskBrief,
+  JsonProfileImportResponse,
+  PolicyVersionItem,
+  RoleType,
   StepStateResponse,
   TokenResponse,
   User,
@@ -63,8 +70,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       const errBody = await res.json();
       if (typeof errBody.detail === 'string') {
         detail = errBody.detail;
+      } else if (errBody.detail && typeof errBody.detail.message === 'string') {
+        detail = errBody.detail.message;
       } else if (Array.isArray(errBody.detail)) {
-        detail = errBody.detail.map((d: { msg?: string; loc?: string[] }) => `${(d.loc || []).join('.')}: ${d.msg}`).join('; ');
+        detail = errBody.detail
+          .map((d: { msg?: string; loc?: string[] }) => `${(d.loc || []).join('.')}: ${d.msg}`)
+          .join('; ');
       }
     } catch {
       detail = await res.text();
@@ -88,11 +99,16 @@ export const apiClient = {
   me: () => request<User>('/api/auth/me'),
 
   // Clients & 4-Step Onboarding
-  listClients: () => request<ClientSummary[]>('/api/clients'),
+  listClients: () => request<ClientSummary[]>('/api/clients?limit=200&offset=0'),
   createClient: (display_name: string) =>
     request<ClientDetail>('/api/clients', {
       method: 'POST',
       body: JSON.stringify({ display_name }),
+    }),
+  importJsonProfile: (payload: Record<string, unknown>) =>
+    request<JsonProfileImportResponse>('/api/clients/import-json', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   getClient: (clientId: string) => request<ClientDetail>(`/api/clients/${clientId}`),
   deleteClient: (clientId: string) =>
@@ -106,6 +122,12 @@ export const apiClient = {
       body: form,
     });
   },
+
+  reviewStep: (clientId: string, stepNumber: number, approved: boolean, notes?: string) =>
+    request<StepStateResponse>(`/api/clients/${clientId}/steps/${stepNumber}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ approved, notes: notes || null }),
+    }),
 
   skipStep: (clientId: string, stepNumber: number, manual_data?: Record<string, unknown>) =>
     request<StepStateResponse>(`/api/clients/${clientId}/steps/${stepNumber}/skip`, {
@@ -124,8 +146,47 @@ export const apiClient = {
       method: 'POST',
     }),
 
-  // Admin Portal
+  simulateWhatIf: (clientId: string, step_overrides: Record<string, Record<string, unknown>>, run_llm = false) =>
+    request<IndianRiskBrief>(`/api/clients/${clientId}/what-if`, {
+      method: 'POST',
+      body: JSON.stringify({ step_overrides, run_llm }),
+    }),
+
+  listAssessments: (clientId: string) =>
+    request<AssessmentHistoryItem[]>(`/api/clients/${clientId}/assessments?limit=50&offset=0`),
+
+  compareAssessments: (clientId: string, baselineId: string, candidateId: string) =>
+    request<AssessmentComparison>(
+      `/api/clients/${clientId}/assessments/compare?baseline_id=${encodeURIComponent(baselineId)}&candidate_id=${encodeURIComponent(candidateId)}`
+    ),
+
+  listConditions: (clientId: string) =>
+    request<BindingCondition[]>(`/api/clients/${clientId}/conditions`),
+
+  updateCondition: (
+    clientId: string,
+    conditionId: string,
+    payload: { status: BindingConditionStatus; evidence_note?: string; waiver_reason?: string }
+  ) =>
+    request<BindingCondition>(`/api/clients/${clientId}/conditions/${conditionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  // Admin Guideline Governance
   listGuidelines: () => request<GuidelineClause[]>('/api/admin/guidelines'),
+  uploadGuidelineManual: (file: File, resetExisting = false) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('reset_existing', String(resetExisting));
+    return request<{ source_document: string; clauses_ingested: number; clause_ids: string[] }>(
+      '/api/admin/guidelines/upload',
+      {
+        method: 'POST',
+        body: form,
+      }
+    );
+  },
   updateGuidelineClause: (
     clauseId: string,
     payload: {
@@ -135,22 +196,31 @@ export const apiClient = {
       effective_date: string;
       source_document: string;
       document: string;
+      parameters?: Record<string, number>;
     }
   ) =>
-    request<GuidelineClause>(`/api/admin/guidelines/${encodeURIComponent(clauseId)}`, {
+    request<GuidelineClause>(`/api/admin/guidelines/${clauseId}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-
-  uploadGuidelineManual: (file: File, resetExisting: boolean) => {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('reset_existing', String(resetExisting));
-    return request<{ source_document: string; clauses_ingested: number; clause_ids: string[] }>(
-      '/api/admin/guidelines/upload',
-      { method: 'POST', body: form }
-    );
-  },
-
-  listUsers: () => request<User[]>('/api/admin/users'),
+  deleteGuidelineClause: (clauseId: string) =>
+    request<void>(`/api/admin/guidelines/${clauseId}`, {
+      method: 'DELETE',
+    }),
+  listUsers: () => request<User[]>('/api/admin/users?limit=200&offset=0'),
+  createUser: (payload: { email: string; full_name: string; password: string; role: RoleType }) =>
+    request<User>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listPolicyVersions: () => request<PolicyVersionItem[]>('/api/admin/policy-versions'),
+  resetPolicyVersions: () =>
+    request<PolicyVersionItem>('/api/admin/policy-versions/reset', {
+      method: 'POST',
+    }),
+  reconcileVectors: () =>
+    request<{ checked_steps: number; reconciled_steps: number; failed_steps: number; errors: string[] }>(
+      '/api/admin/reconcile-vectors',
+      { method: 'POST' }
+    ),
 };

@@ -1,5 +1,7 @@
 export type RoleType = 'ADMIN' | 'UNDERWRITER';
 
+export type RuleEvaluationStatus = 'PASS' | 'BREACH' | 'UNKNOWN' | 'NOT_APPLICABLE' | 'INSUFFICIENT_EVIDENCE';
+
 export interface User {
   id: string;
   email: string;
@@ -16,44 +18,18 @@ export interface TokenResponse {
   user: User;
 }
 
-export interface Step1BusinessValuation {
-  gstin: string;
-  legal_entity_name: string;
-  pincode: string;
-  occupancy_type: string;
-  reinstatement_value_inr: number;
-  sum_insured_inr: number;
-  valuation_status: 'VERIFIED' | 'UNVERIFIED';
-  source_document?: string | null;
-}
-
-export interface Step2BuildingHazard {
-  building_age_years?: number | null;
-  roof_construction?: 'RCC' | 'Asbestos' | 'Metal Sheet' | null;
-  floor_area_sqft?: number | null;
-  bis_seismic_zone?: 'Zone II' | 'Zone III' | 'Zone IV' | 'Zone V' | null;
-  stfi_flood_proximity?: string | null;
-  structural_docs: 'VERIFIED' | 'SKIPPED';
-  source_document?: string | null;
-}
-
-export interface Step3FireSafety {
-  fire_noc_number?: string | null;
-  fire_noc_expiry_date?: string | null;
-  nbc_group?: string | null;
-  sprinkler_installed?: boolean | null;
-  hydrant_status?: string | null;
-  cea_electrical_audit_valid?: boolean | null;
-  fire_noc_status: 'VALID' | 'EXPIRED' | 'MISSING';
-  source_document?: string | null;
-}
-
-export interface Step4ClaimsLedger {
-  prior_claims_count_3yr?: number | null;
-  total_loss_inr?: number | null;
-  peril_categories: string[];
-  claims_history: 'VERIFIED' | 'UNVERIFIED';
-  source_document?: string | null;
+export interface ExtractionMetadata {
+  provenance: 'PDF_DETERMINISTIC' | 'PDF_LLM_FALLBACK' | 'MANUAL' | 'SKIPPED' | 'JSON_IMPORT';
+  confidence: number;
+  needs_review: boolean;
+  uncertain_fields: string[];
+  warnings: string[];
+  sha256?: string | null;
+  file_size_bytes?: number | null;
+  page_count?: number | null;
+  duplicate_detected?: boolean;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
 }
 
 export interface StepStateResponse {
@@ -61,6 +37,8 @@ export interface StepStateResponse {
   status: 'PENDING' | 'UPLOADED' | 'MANUAL' | 'SKIPPED';
   source_document?: string | null;
   extracted_json?: Record<string, unknown> | null;
+  extraction_metadata?: ExtractionMetadata | null;
+  vector_sync_status?: 'SYNCED' | 'PENDING_SYNC' | 'FAILED';
   updated_at?: string | null;
 }
 
@@ -78,12 +56,27 @@ export interface ClientSummary {
   updated_at: string;
 }
 
+export interface RuleEvaluation {
+  rule_id: string;
+  clause_id: string;
+  description: string;
+  status: RuleEvaluationStatus;
+  severity?: 'Warning' | 'Major' | 'Critical' | null;
+  threshold_source: string;
+  policy_limit: string;
+  applicant_value: string;
+  explanation: string;
+  evidence_refs: string[];
+}
+
 export interface GuidelineBreach {
   clause_id: string;
   policy_limit: string;
   client_actual_value: string;
   source_document: string;
   severity: 'Warning' | 'Major' | 'Critical';
+  rule_id?: string | null;
+  policy_version?: string | null;
 }
 
 export interface RetrievedClauseEvidence {
@@ -93,12 +86,17 @@ export interface RetrievedClauseEvidence {
   effective_date: string;
   excerpt: string;
   source_document: string;
+  retrieval_score?: number | null;
+  policy_version?: string | null;
+  document_id?: string | null;
 }
 
 export interface ClientDocumentSnippet {
   step_number: number;
   source_document: string;
   excerpt: string;
+  page_number?: number | null;
+  retrieval_score?: number | null;
 }
 
 export interface IndianRiskBrief {
@@ -107,6 +105,7 @@ export interface IndianRiskBrief {
   skipped_documents: string[];
   key_risk_indicators: string[];
   guideline_breaches: GuidelineBreach[];
+  rule_evaluations?: RuleEvaluation[];
   mandatory_endorsements: string[];
   conditional_binding_requirements: string[];
   applicable_deductible_inr: number;
@@ -114,6 +113,12 @@ export interface IndianRiskBrief {
   retrieved_evidence: RetrievedClauseEvidence[];
   client_evidence_snippets: ClientDocumentSnippet[];
   execution_time_ms?: number | null;
+  policy_version?: string | null;
+  assessment_id?: string | null;
+  model_used?: string | null;
+  prompt_version?: string | null;
+  insufficient_evidence?: boolean;
+  token_usage?: Record<string, unknown> | null;
 }
 
 export interface ClientDetail {
@@ -136,4 +141,66 @@ export interface GuidelineClause {
   effective_date: string;
   source_document: string;
   document: string;
+}
+
+export interface AssessmentHistoryItem {
+  id: string;
+  client_id: string;
+  version_number: number;
+  overall_risk_tier: 'Low' | 'Moderate' | 'High' | 'Decline';
+  recommended_irdai_product: 'BSUS' | 'BLUS' | 'SFSP' | 'IAR';
+  policy_version?: string | null;
+  model_used?: string | null;
+  prompt_version?: string | null;
+  execution_time_ms: number;
+  created_at: string;
+  brief_json: IndianRiskBrief;
+}
+
+export interface AssessmentComparison {
+  client_id: string;
+  baseline: AssessmentHistoryItem;
+  candidate: AssessmentHistoryItem;
+  risk_tier_changed: boolean;
+  product_changed: boolean;
+  added_breaches: string[];
+  resolved_breaches: string[];
+  rule_diffs: Array<{
+    rule_id: string;
+    clause_id?: string | null;
+    baseline_status?: string | null;
+    candidate_status?: string | null;
+  }>;
+}
+
+export type BindingConditionStatus = 'OPEN' | 'EVIDENCE_SUBMITTED' | 'VERIFIED' | 'WAIVED';
+
+export interface BindingCondition {
+  id: string;
+  client_id: string;
+  assessment_id?: string | null;
+  clause_id?: string | null;
+  condition_text: string;
+  status: BindingConditionStatus;
+  evidence_note?: string | null;
+  waiver_reason?: string | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PolicyVersionItem {
+  id: string;
+  version_tag: string;
+  effective_date: string;
+  parameters_json: Record<string, number>;
+  change_note?: string | null;
+  updated_by?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface JsonProfileImportResponse {
+  client: ClientDetail;
+  assessment?: IndianRiskBrief | null;
 }

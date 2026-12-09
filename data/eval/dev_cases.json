@@ -1,0 +1,152 @@
+[
+  {
+    "case_id": "DEV-01",
+    "name": "BSUS Clean IT Consultancy Office",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "29AABCI1234A1Z5", "legal_entity_name": "Kaveri CloudTech LLP", "pincode": "560001", "occupancy_type": "IT Software Office (NBC Group E)", "reinstatement_value_inr": 35000000, "sum_insured_inr": 35000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 6, "roof_construction": "RCC", "floor_area_sqft": 8500, "bis_seismic_zone": "Zone II", "stfi_flood_proximity": "Low (> 5 km)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "KA-2025-101", "fire_noc_expiry_date": "2027-06-30", "nbc_group": "Group E", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BSUS",
+    "expected_risk_tier": "Low",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-1.1", "CL-2.1", "CL-3.1"]
+  },
+  {
+    "case_id": "DEV-02",
+    "name": "BLUS Moderate Agro Rice Mill",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "29AABCR4455B1Z2", "legal_entity_name": "Cauvery Paddy Mills", "pincode": "570008", "occupancy_type": "Rice Mill & Paddy Godown (Group G-2)", "reinstatement_value_inr": 120000000, "sum_insured_inr": 115000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 12, "roof_construction": "Metal Sheet", "floor_area_sqft": 24000, "bis_seismic_zone": "Zone II", "stfi_flood_proximity": "Low (> 5 km)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "KA-2025-202", "fire_noc_expiry_date": "2027-09-30", "nbc_group": "Group G-2", "sprinkler_installed": false, "hydrant_status": "Partial", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 1, "total_loss_inr": 450000, "peril_categories": ["Electrical Short-Circuit"], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "Moderate",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-1.1", "CL-2.3", "CL-3.2", "CL-6.1", "CL-6.2"]
+  },
+  {
+    "case_id": "DEV-03",
+    "name": "BLUS High Risk Garment Unit (Expired NOC + 28yr Asbestos Roof)",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "29AABCP7788C1Z9", "legal_entity_name": "Peenya Apparel Exports", "pincode": "560058", "occupancy_type": "Garment Manufacturing (Group G-2)", "reinstatement_value_inr": 180000000, "sum_insured_inr": 175000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 28, "roof_construction": "Asbestos", "floor_area_sqft": 42000, "bis_seismic_zone": "Zone II", "stfi_flood_proximity": "Moderate", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "KA-2022-901", "fire_noc_expiry_date": "2023-03-31", "nbc_group": "Group G-2", "sprinkler_installed": false, "hydrant_status": "Partial", "cea_electrical_audit_valid": true, "fire_noc_status": "EXPIRED"},
+      "4": {"prior_claims_count_3yr": 2, "total_loss_inr": 2800000, "peril_categories": ["Fire", "Water Damage"], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-3.1", "CL-3.2", "CL-4.2", "CL-6.1"],
+    "relevant_clauses": ["CL-3.1", "CL-3.2", "CL-4.2", "CL-6.1"]
+  },
+  {
+    "case_id": "DEV-04",
+    "name": "BLUS Decline Chemical Godown in STFI Floodplain",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "24AABCA9900D1Z1", "legal_entity_name": "Ankleshwar Solvents Pvt Ltd", "pincode": "393002", "occupancy_type": "Hazardous Chemical & Solvent Godown (Group J)", "reinstatement_value_inr": 320000000, "sum_insured_inr": 220000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 18, "roof_construction": "Metal Sheet", "floor_area_sqft": 38000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "High (< 500m Floodplain)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "GJ-2021-404", "fire_noc_expiry_date": "2022-12-31", "nbc_group": "Group J", "sprinkler_installed": false, "hydrant_status": "Non-Functional", "cea_electrical_audit_valid": false, "fire_noc_status": "EXPIRED"},
+      "4": {"prior_claims_count_3yr": 3, "total_loss_inr": 8500000, "peril_categories": ["Fire", "STFI"], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "Decline",
+    "expected_breach_clauses": ["CL-1.2", "CL-2.2", "CL-3.1", "CL-3.2", "CL-3.3", "CL-5.1", "CL-6.1"],
+    "relevant_clauses": ["CL-1.2", "CL-2.2", "CL-3.1", "CL-5.1", "CL-6.1"]
+  },
+  {
+    "case_id": "DEV-05",
+    "name": "Incomplete Skipped Steps 3 & 4 Cold Storage",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "SKIPPED", "4": "SKIPPED"},
+    "steps": {
+      "1": {"gstin": "29AABCM7890P1Z4", "legal_entity_name": "Malnad Spice Cold Storage", "pincode": "577222", "occupancy_type": "Spice Cold Storage (Group H)", "reinstatement_value_inr": 90000000, "sum_insured_inr": 85000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 8, "roof_construction": "RCC", "floor_area_sqft": 18000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Low", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": null, "fire_noc_expiry_date": null, "nbc_group": null, "sprinkler_installed": null, "hydrant_status": null, "cea_electrical_audit_valid": null, "fire_noc_status": "MISSING"},
+      "4": {"prior_claims_count_3yr": null, "total_loss_inr": null, "peril_categories": [], "claims_history": "UNVERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-3.1", "CL-7.3"],
+    "relevant_clauses": ["CL-7.3", "CL-7.4", "CL-3.1"]
+  },
+  {
+    "case_id": "DEV-06",
+    "name": "SFSP Tier >50 Cr Underinsured 20%",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "27AABCT5566E1Z8", "legal_entity_name": "Chakan Auto Components Ltd", "pincode": "410501", "occupancy_type": "Auto Stamping Plant (Group G-2)", "reinstatement_value_inr": 650000000, "sum_insured_inr": 520000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 10, "roof_construction": "RCC", "floor_area_sqft": 80000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Low", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "MH-2025-88", "fire_noc_expiry_date": "2028-01-01", "nbc_group": "Group G-2", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "SFSP",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-1.2"],
+    "relevant_clauses": ["CL-1.1", "CL-1.2"]
+  },
+  {
+    "case_id": "DEV-07",
+    "name": "IAR Tier >=100 Cr Clean Pharma Hub",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "36AABCP1122F1Z3", "legal_entity_name": "Hyderabad Genome Pharma SEZ", "pincode": "500078", "occupancy_type": "Pharmaceutical Formulation Plant (Group G-1)", "reinstatement_value_inr": 1250000000, "sum_insured_inr": 1200000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 5, "roof_construction": "RCC", "floor_area_sqft": 120000, "bis_seismic_zone": "Zone II", "stfi_flood_proximity": "Low", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "TS-2025-44", "fire_noc_expiry_date": "2028-12-31", "nbc_group": "Group G-1", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "IAR",
+    "expected_risk_tier": "Low",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-1.1", "CL-1.2", "CL-3.1"]
+  },
+  {
+    "case_id": "DEV-08",
+    "name": "BSUS Skipped Step 1 Manual + Step 2 Structural",
+    "step_statuses": {"1": "SKIPPED", "2": "SKIPPED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "29AABCB3344G1Z7", "legal_entity_name": "Udupi Timber Depot", "pincode": "576101", "occupancy_type": "Commercial Mercantile Shop (Group F)", "reinstatement_value_inr": 25000000, "sum_insured_inr": 24000000, "valuation_status": "UNVERIFIED"},
+      "2": {"building_age_years": null, "roof_construction": null, "floor_area_sqft": null, "bis_seismic_zone": null, "stfi_flood_proximity": null, "structural_docs": "SKIPPED"},
+      "3": {"fire_noc_number": "KA-2025-303", "fire_noc_expiry_date": "2027-05-01", "nbc_group": "Group F", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BSUS",
+    "expected_risk_tier": "Moderate",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-7.1", "CL-7.2"]
+  },
+  {
+    "case_id": "DEV-09",
+    "name": "BLUS Moderate Seismic Zone IV IT Hub",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "07AABCD8899H1Z6", "legal_entity_name": "Noida Data Center", "pincode": "201301", "occupancy_type": "Data Center & Corporate Office (Group E)", "reinstatement_value_inr": 200000000, "sum_insured_inr": 195000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 7, "roof_construction": "RCC", "floor_area_sqft": 30000, "bis_seismic_zone": "Zone IV", "stfi_flood_proximity": "Low", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "UP-2025-512", "fire_noc_expiry_date": "2028-03-31", "nbc_group": "Group E", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "Moderate",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-5.2", "CL-1.1"]
+  },
+  {
+    "case_id": "DEV-10",
+    "name": "BLUS Failed CEA Electrical Audit in Textile Mill",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "33AABCS6677J1Z1", "legal_entity_name": "Tiruppur Knitwear Unit", "pincode": "641601", "occupancy_type": "Garment Knitting Unit (Group G-2)", "reinstatement_value_inr": 100000000, "sum_insured_inr": 98000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 12, "roof_construction": "RCC", "floor_area_sqft": 20000, "bis_seismic_zone": "Zone II", "stfi_flood_proximity": "Low", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "TN-2025-77", "fire_noc_expiry_date": "2028-02-28", "nbc_group": "Group G-2", "sprinkler_installed": true, "hydrant_status": "Operational", "cea_electrical_audit_valid": false, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-3.3"],
+    "relevant_clauses": ["CL-3.3", "CL-2.1"]
+  }
+]

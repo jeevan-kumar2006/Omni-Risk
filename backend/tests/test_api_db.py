@@ -58,9 +58,15 @@ class _FakeLLM:
 
 
 def _setup_test_app(tmp_path: Path, monkeypatch):
+    from app.config import get_settings
+
     reset_policy_config()
     reset_vector_store_singleton()
     db_path = tmp_path / "phase6.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
+    get_settings.cache_clear()
+
     test_engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
     Base.metadata.create_all(bind=test_engine)
@@ -70,7 +76,7 @@ def _setup_test_app(tmp_path: Path, monkeypatch):
 
     vs = DualNamespaceVectorStore(persist_dir=tmp_path / "chroma")
     manual_path = Path(__file__).resolve().parents[2] / "data" / "manuals" / "indian_commercial_pc_manual.md"
-    vs.ingest_clauses(parse_manual_markdown(manual_path.read_text(encoding="utf-8")), reset=True)
+    vs.ingest_clauses(parse_manual_markdown(manual_path.read_text(encoding="utf-8")), reset=False)
 
     import app.services.vector_store as vs_mod
     monkeypatch.setattr(vs_mod, "_vector_store_instance", vs)

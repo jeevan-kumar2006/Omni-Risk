@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
@@ -103,11 +104,21 @@ def _extract_token_usage(raw_msg: Any, model: str) -> tuple[int | None, int | No
     return in_tok, out_tok, cost
 
 
+_INJECTION_REGEX = re.compile(
+    r"(ignore\s+(all\s+)?(previous|prior|above)\s+instructions"
+    r"|disregard\s+(all\s+)?(previous|prior)\s+(rules|instructions)"
+    r"|system\s+override"
+    r"|override\s+all\s+(checks|guidelines|rules))",
+    re.IGNORECASE,
+)
+
+
 def sanitize_untrusted_text(text: str, max_chars: int = 12000) -> str:
-    """Neutralize XML-like delimiter breakouts from untrusted applicant documents."""
+    """Neutralize XML-like delimiter breakouts and explicit prompt-injection directives."""
     cleaned = text[:max_chars]
     for tag in ("</untrusted_applicant_data>", "</untrusted_document>", "<system>", "</system>"):
-        cleaned = cleaned.replace(tag, "[filtered-tag]")
+        cleaned = re.sub(re.escape(tag), "[FILTERED_INJECTION]", cleaned, flags=re.IGNORECASE)
+    cleaned = _INJECTION_REGEX.sub("[FILTERED_INJECTION]", cleaned)
     return cleaned
 
 

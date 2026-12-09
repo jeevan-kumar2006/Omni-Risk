@@ -242,7 +242,11 @@ def evaluate_fire_rules(
                 policy_limit=f"Valid annual CEA Electrical Safety Audit required (> Rs {int(params.cea_audit_sum_insured_threshold_inr):,} industrial/storage or electrical claims)",
                 source_document=source_doc,
                 explanation="CEA Electrical Safety & Infrared Thermography Audit is expired or missing.",
-                recommended_tier_floor="High" if has_elec_claim else "Moderate",
+                recommended_tier_floor=(
+                    "High"
+                    if (nbc_norm in {"Group G-2", "Group G-3", "Group H", "Group J"} or has_elec_claim)
+                    else "Moderate"
+                ),
                 mandatory_endorsements=["Electrical Installation Clause (ELCB/RCCB protection across all distribution boards)."],
                 binding_conditions=["Submit latest CEA-compliant Electrical Safety & Infrared Thermography Audit report with hotspot rectification."],
             )
