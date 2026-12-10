@@ -2,7 +2,7 @@
 
 > **VTU Mini Project (Batch A13 — Dept. of CS&E, JNNCE Shivamogga)**  
 > *"Automated Property and Casualty Risk Assessment and Profile Summarization using Retrieval-Augmented Generation (RAG)"*  
-> **Team:** Jeevan Kumar A (`4JN24CS065`), Karthik Kumar M (`4JN24CS065`), Anagha K G (`4JN24CS009`), B S Nithya (`4JN24CS024`)  
+> **Team:** Jeevan Kumar A (`4JN24CS065`), Karthik Kumar M (`4JN24CS065`), Anagha K G (`4JN24CS009`), B S Nithya (`4JN24CS024`) 
 > **Guide:** Dr. Benakappa S M (Associate Professor, Dept. of CS&E)
 
 Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis (`gemini-3.8-flash` + Groq `openai/gpt-oss-120b` fallback)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Underwriter Workbench & Admin Governance Portal.
