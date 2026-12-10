@@ -2,6 +2,180 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-canvas: #0B0B0D;
+  --bg-surface: #111114;
+  --bg-elevated: #141418;
+  --bg-control: #16161B;
+  --bg-control-hover: #1E1E25;
+  --border-hairline: #232329;
+  --border-card: #26262C;
+  --border-control: #2A2A32;
+  --border-control-hover: #3A3A44;
+  --accent-coral: #E84C3D;
+  --accent-coral-bright: #FF5A4E;
+  --accent-amber: #F5A623;
+  --accent-emerald: #22C55E;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+}
+
 body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.coral-glow {
+  box-shadow: 0 4px 14px rgba(232, 76, 61, 0.28);
+}
+
+/* Light Mode Theme Overrides */
+[data-theme="light"] {
+  background-color: #F8FAFC !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .bg-\[\#0B0B0D\] {
+  background-color: #F8FAFC !important;
+}
+
+[data-theme="light"] .bg-\[\#09090B\] {
+  background-color: #FFFFFF !important;
+}
+
+[data-theme="light"] .bg-\[\#111114\] {
+  background-color: #FFFFFF !important;
+}
+
+[data-theme="light"] .bg-\[\#121216\] {
+  background-color: #FFFFFF !important;
+}
+
+[data-theme="light"] .bg-\[\#141418\] {
+  background-color: #F8FAFC !important;
+}
+
+[data-theme="light"] .bg-\[\#16161B\] {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .bg-\[\#18181D\] {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .bg-\[\#1B1B21\] {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .bg-\[\#1C1C22\] {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .bg-\[\#24242B\] {
+  background-color: #E2E8F0 !important;
+}
+
+[data-theme="light"] .hover\:bg-\[\#1E1E25\]:hover {
+  background-color: #E2E8F0 !important;
+}
+
+[data-theme="light"] .hover\:bg-\[\#18181D\]:hover {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .hover\:bg-\[\#16161B\]:hover {
+  background-color: #F1F5F9 !important;
+}
+
+[data-theme="light"] .border-\[\#232329\],
+[data-theme="light"] .border-\[\#26262C\],
+[data-theme="light"] .border-\[\#2A2A32\],
+[data-theme="light"] .border-\[\#2C2C34\],
+[data-theme="light"] .border-\[\#2C2C35\],
+[data-theme="light"] .border-\[\#2F2F38\] {
+  border-color: #E2E8F0 !important;
+}
+
+[data-theme="light"] .text-\[\#F4F4F5\],
+[data-theme="light"] .text-\[\#E4E4E7\],
+[data-theme="light"] .text-\[\#D4D4D8\] {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .text-\[\#A1A1AA\],
+[data-theme="light"] .text-\[\#8E8E98\] {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .text-\[\#71717A\] {
+  color: #64748B !important;
+}
+
+[data-theme="light"] .bg-\[\#2A1517\] {
+  background-color: #FEF2F2 !important;
+}
+
+[data-theme="light"] .border-\[\#4A2024\] {
+  border-color: #FECACA !important;
+}
+
+[data-theme="light"] .text-\[\#FF6B6B\] {
+  color: #DC2626 !important;
+}
+
+[data-theme="light"] select option {
+  background-color: #FFFFFF;
+  color: #0F172A;
+}
+
+/* Dark Obsidian Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #26262C;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3A3A44;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* Dark-themed select & date input controls */
+select option {
+  background-color: #141418;
+  color: #F4F4F5;
+}
+
+/* Print-friendly light overrides for Risk Scorecard */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-reset,
+  .print-reset * {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+  }
 }

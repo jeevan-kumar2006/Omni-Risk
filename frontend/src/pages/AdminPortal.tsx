@@ -2,21 +2,25 @@ import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Edit3,
-  ExternalLink,
   GitBranch,
   LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   Shield,
+  Sun,
   Trash2,
   Upload,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
-import { API_BASE_URL, apiClient } from '../api/client';
+import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { GuidelineClause, PolicyVersionItem, RoleType, User } from '../types/omniRisk';
 
@@ -29,6 +33,13 @@ const CLAUSE_PARAM_KEYS: Record<string, string[]> = {
   'CL-5.1': ['high_loss_ratio_count_3yr', 'decline_loss_ratio_count_3yr', 'high_loss_pct_of_sum_insured', 'skipped_claims_min_deductible_inr'],
   'CL-7.1': ['skipped_docs_risk_floor'],
 };
+
+function getInitials(name?: string | null): string {
+  if (!name) return 'AD';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
 
 export function AdminPortal() {
   const { user, logout } = useAuth();
@@ -50,6 +61,26 @@ export function AdminPortal() {
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('omni_risk_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('omni_risk_theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const loadData = async () => {
     setErrorMsg(null);
@@ -213,315 +244,461 @@ export function AdminPortal() {
       c.document.toLowerCase().includes(search.toLowerCase())
   );
 
+  const tabBreadcrumb =
+    tab === 'guidelines' ? 'Rulebook Governance' : tab === 'versions' ? 'Policy Versions' : 'Users & Audits';
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
-      <header className="bg-slate-900 text-white px-6 py-3 flex items-center justify-between border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-amber-600 rounded-lg">
-            <Shield className="w-5 h-5" />
+    <div
+      data-theme={theme}
+      className="min-h-screen flex flex-col bg-[#0B0B0D] text-[#F4F4F5] transition-colors"
+    >
+      {/* Top Navigation Bar */}
+      <header className="h-14 sticky top-0 z-30 bg-[#111114] border-b border-[#232329] px-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#E84C3D] to-[#FF5A4E] flex items-center justify-center shrink-0 coral-glow">
+            <Shield className="w-3.5 h-3.5 text-white" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold tracking-tight">Omni Risk</span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                Admin Guideline Portal
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Zero-Code ChromaDB Rulebook &amp; Policy Parameter Governance (<code className="font-mono">global_indian_pc_rules</code>)
-            </p>
-          </div>
+          <span className="font-display text-sm font-bold tracking-tight text-[#F4F4F5] whitespace-nowrap">
+            Omni Risk <span className="text-[#71717A] font-medium">· Admin</span>
+          </span>
+          <span className="bg-[#2A1517] text-[#FF6B6B] border border-[#4A2024] text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0">
+            BETA
+          </span>
+          <span className="text-[#71717A] text-xs hidden sm:inline">/</span>
+          <span className="text-xs font-medium text-[#A1A1AA] truncate hidden sm:inline">{tabBreadcrumb}</span>
         </div>
 
-        <div className="flex items-center gap-4">
-          <a
-            href={`${API_BASE_URL}/docs`}
-            target="_blank"
-            rel="noreferrer"
-            className="hidden sm:inline-flex items-center gap-1 text-xs text-slate-300 hover:text-white"
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#18181D] border border-[#2A2A32] hover:bg-[#1E1E25] text-[#A1A1AA] hover:text-[#F4F4F5] transition"
           >
-            Swagger /docs <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-          <div className="text-right">
-            <div className="text-xs font-semibold">{user?.full_name}</div>
-            <div className="text-[11px] text-slate-400">{user?.email}</div>
+            {theme === 'dark' ? <Sun className="w-4 h-4 text-[#F5A623]" /> : <Moon className="w-4 h-4 text-[#475569]" />}
+          </button>
+
+          <div className="inline-flex items-center gap-1.5 bg-[#18181D] border border-[#2A2A32] rounded-lg px-2.5 py-1 text-xs">
+            <Wallet className="w-3.5 h-3.5 text-[#E84C3D]" />
+            <span className="font-display font-semibold tabular-nums text-[#F4F4F5]">₹0</span>
           </div>
+
+          <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#F5A623]/30 to-[#1E1E25] border border-[#F5A623]/40 flex items-center justify-center text-[10px] font-mono font-bold text-[#F5A623]">
+            {getInitials(user?.full_name)}
+          </div>
+
           <button
             type="button"
             onClick={logout}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] transition"
           >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </header>
 
-      <main className="max-w-6xl w-full mx-auto p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex bg-white border border-slate-200 p-1 rounded-lg shadow-sm flex-wrap">
+      <div className="flex-1 flex min-h-0">
+        {/* Left Collapsible Sidebar */}
+        <aside
+          className={`${
+            sidebarCollapsed ? 'w-16' : 'w-60'
+          } bg-[#111114] border-r border-[#232329] flex flex-col justify-between shrink-0 transition-all duration-200`}
+        >
+          <div className="p-3 space-y-4">
+            <div className="flex items-center justify-between px-1.5 pt-0.5">
+              {!sidebarCollapsed && (
+                <span className="text-[11px] font-mono uppercase tracking-wider text-[#71717A]">
+                  GOVERNANCE
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                className="p-1 rounded-md text-[#71717A] hover:text-[#F4F4F5] hover:bg-[#1E1E25] ml-auto"
+              >
+                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+            </div>
+
+            <nav className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setTab('guidelines')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  tab === 'guidelines'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {tab === 'guidelines' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <BookOpen className={`w-4 h-4 shrink-0 ${tab === 'guidelines' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'}`} />
+                {!sidebarCollapsed && (
+                  <div>
+                    <div className="text-xs font-semibold">Rulebook</div>
+                    <div className="text-[10px] font-mono text-[#71717A]">{clauses.length} clauses</div>
+                  </div>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('versions')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  tab === 'versions'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {tab === 'versions' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <GitBranch className={`w-4 h-4 shrink-0 ${tab === 'versions' ? 'text-[#F5A623]' : 'text-[#A1A1AA]'}`} />
+                {!sidebarCollapsed && (
+                  <div>
+                    <div className="text-xs font-semibold">Policy Versions</div>
+                    <div className="text-[10px] font-mono text-[#71717A]">{versions.length} snapshots</div>
+                  </div>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('users')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  tab === 'users'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {tab === 'users' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <Users className={`w-4 h-4 shrink-0 ${tab === 'users' ? 'text-[#22C55E]' : 'text-[#A1A1AA]'}`} />
+                {!sidebarCollapsed && (
+                  <div>
+                    <div className="text-xs font-semibold">Users &amp; Audits</div>
+                    <div className="text-[10px] font-mono text-[#71717A]">{users.length} accounts</div>
+                  </div>
+                )}
+              </button>
+            </nav>
+          </div>
+
+          <div className="border-t border-[#232329] p-3 space-y-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#F5A623] to-[#E84C3D] flex items-center justify-center text-[11px] font-mono font-bold text-white shrink-0">
+                {getInitials(user?.full_name)}
+              </div>
+              {!sidebarCollapsed && (
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[#F4F4F5] truncate">{user?.full_name}</div>
+                  <div className="text-[11px] text-[#71717A] truncate">{user?.email}</div>
+                </div>
+              )}
+            </div>
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[11px] font-medium text-[#A1A1AA] hover:text-[#F4F4F5] transition"
+              >
+                <LogOut className="w-3 h-3" /> Sign out
+              </button>
+            )}
+          </div>
+        </aside>
+
+        {/* Main Content */}
+        <main className="flex-1 p-6 space-y-5 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-bold text-[#F4F4F5]">{tabBreadcrumb}</h1>
+              <p className="text-xs text-[#71717A] mt-0.5">
+                Zero-Code ChromaDB Rulebook &amp; Policy Parameter Governance (<code className="font-mono text-[#FF6B6B]">global_indian_pc_rules</code>)
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {tab === 'guidelines' && (
+                <>
+                  <label className="flex items-center gap-1.5 text-xs text-[#A1A1AA] bg-[#16161B] px-3 py-2 rounded-lg border border-[#2A2A32] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={resetOnUpload}
+                      onChange={(e) => setResetOnUpload(e.target.checked)}
+                      className="rounded border-[#2A2A32] bg-[#0B0B0D] text-[#E84C3D]"
+                    />
+                    Replace existing
+                  </label>
+                  <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 text-white text-xs font-semibold coral-glow">
+                    <Upload className="w-3.5 h-3.5" />
+                    {saving ? 'Ingesting...' : 'Upload Manual (.md / .pdf)'}
+                    <input
+                      type="file"
+                      accept=".md,.txt,.pdf"
+                      className="hidden"
+                      disabled={saving}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleManualUpload(f);
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+              {tab === 'versions' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleReconcileVectors()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A2A32] bg-[#16161B] hover:bg-[#1E1E25] text-xs font-semibold text-[#E4E4E7]"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#22C55E]" /> Reconcile Client Vectors
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleResetPolicy()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#F5A623] hover:brightness-110 text-[#0B0B0D] text-xs font-bold"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset Parameters to Defaults
+                  </button>
+                </>
+              )}
+              {tab === 'users' && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewUserModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 text-white text-xs font-semibold coral-glow"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Create User
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Segmented Pill Tab Switcher */}
+          <div className="bg-[#141418] border border-[#26262C] p-1 rounded-lg inline-flex flex-wrap gap-1">
             <button
               type="button"
               onClick={() => setTab('guidelines')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'guidelines' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`px-3.5 py-1.5 rounded-md text-xs font-display font-semibold flex items-center gap-1.5 transition ${
+                tab === 'guidelines'
+                  ? 'bg-[#09090B] text-[#F4F4F5] border border-[#2F2F38] shadow-sm'
+                  : 'text-[#8E8E98] hover:text-[#F4F4F5]'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" /> Rulebook ({clauses.length})
+              <BookOpen className="w-3.5 h-3.5 text-[#E84C3D]" /> Rulebook ({clauses.length})
             </button>
             <button
               type="button"
               onClick={() => setTab('versions')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'versions' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`px-3.5 py-1.5 rounded-md text-xs font-display font-semibold flex items-center gap-1.5 transition ${
+                tab === 'versions'
+                  ? 'bg-[#09090B] text-[#F4F4F5] border border-[#2F2F38] shadow-sm'
+                  : 'text-[#8E8E98] hover:text-[#F4F4F5]'
               }`}
             >
-              <GitBranch className="w-3.5 h-3.5" /> Policy Versions ({versions.length})
+              <GitBranch className="w-3.5 h-3.5 text-[#F5A623]" /> Policy Versions ({versions.length})
             </button>
             <button
               type="button"
               onClick={() => setTab('users')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'users' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`px-3.5 py-1.5 rounded-md text-xs font-display font-semibold flex items-center gap-1.5 transition ${
+                tab === 'users'
+                  ? 'bg-[#09090B] text-[#F4F4F5] border border-[#2F2F38] shadow-sm'
+                  : 'text-[#8E8E98] hover:text-[#F4F4F5]'
               }`}
             >
-              <Users className="w-3.5 h-3.5" /> Users &amp; Audits ({users.length})
+              <Users className="w-3.5 h-3.5 text-[#22C55E]" /> Users &amp; Audits ({users.length})
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {tab === 'guidelines' && (
-              <>
-                <label className="flex items-center gap-1.5 text-xs text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={resetOnUpload}
-                    onChange={(e) => setResetOnUpload(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
-                  />
-                  Replace existing
-                </label>
-                <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm">
-                  <Upload className="w-3.5 h-3.5" />
-                  {saving ? 'Ingesting...' : 'Upload Manual (.md / .pdf)'}
-                  <input
-                    type="file"
-                    accept=".md,.txt,.pdf"
-                    className="hidden"
-                    disabled={saving}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      void handleManualUpload(f);
-                    }}
-                  />
-                </label>
-              </>
-            )}
-            {tab === 'versions' && (
-              <>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleReconcileVectors()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Reconcile Client Vectors
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleResetPolicy()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Reset Parameters to Defaults
-                </button>
-              </>
-            )}
-            {tab === 'users' && (
-              <button
-                type="button"
-                onClick={() => setShowNewUserModal(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" /> Create User
-              </button>
-            )}
-          </div>
-        </div>
-
-        {statusMsg && (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-            {statusMsg}
-          </div>
-        )}
-        {errorMsg && (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
-            {errorMsg}
-          </div>
-        )}
-
-        {tab === 'guidelines' && (
-          <div className="space-y-4">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by clause_id (e.g. CL-4.2), category, or rule threshold..."
-                className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-              />
+          {statusMsg && (
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+              {statusMsg}
             </div>
-
-            <div className="grid grid-cols-1 gap-3">
-              {filtered.map((clause) => (
-                <div key={clause.id} className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
-                        {clause.clause_id}
-                      </span>
-                      <h3 className="text-sm font-bold text-slate-900">{clause.title}</h3>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                        {clause.category}
-                      </span>
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-slate-900 text-white font-semibold">
-                        {clause.irdai_product_tier}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditClause(clause)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" /> Edit Clause Live
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteClause(clause.clause_id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
-                        title="Delete clause from ChromaDB"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    {clause.document}
-                  </pre>
-                </div>
-              ))}
+          )}
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+              {errorMsg}
             </div>
-          </div>
-        )}
+          )}
 
-        {tab === 'versions' && (
-          <div className="space-y-3">
-            {versions.length === 0 ? (
-              <div className="bg-white rounded-xl border border-slate-200 p-6 text-xs text-slate-500">
-                No policy versions recorded yet.
+          {tab === 'guidelines' && (
+            <div className="bg-[#121216] border border-[#232329] rounded-xl p-5 space-y-4">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by clause_id (e.g. CL-4.2), category, or rule threshold..."
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#141418] text-[#F4F4F5] placeholder-[#71717A] border border-[#26262C] rounded-xl focus:border-[#E84C3D] outline-none transition"
+                />
               </div>
-            ) : (
-              versions.map((ver) => (
-                <div
-                  key={ver.id}
-                  className={`bg-white rounded-xl border p-4 shadow-sm space-y-2 ${
-                    ver.is_active ? 'border-emerald-400 ring-1 ring-emerald-200' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 text-white">
-                        {ver.version_tag}
-                      </span>
-                      {ver.is_active && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          ACTIVE
-                        </span>
-                      )}
-                      <span className="text-xs text-slate-600">Effective: {ver.effective_date}</span>
-                    </div>
-                    <span className="text-[11px] font-mono text-slate-500">
-                      {ver.updated_by || 'system'} • {new Date(ver.created_at).toLocaleString()}
-                    </span>
-                  </div>
-                  {ver.change_note && <p className="text-xs text-slate-700">{ver.change_note}</p>}
-                  <pre className="text-[11px] font-mono bg-slate-50 border border-slate-200 rounded p-2.5 overflow-x-auto">
-                    {JSON.stringify(ver.parameters_json, null, 2)}
-                  </pre>
-                </div>
-              ))
-            )}
-          </div>
-        )}
 
-        {tab === 'users' && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Clients</th>
-                  <th className="px-4 py-3">Assessments</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{u.full_name}</td>
-                    <td className="px-4 py-3 text-slate-600">{u.email}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          u.role === 'ADMIN' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800'
-                        }`}
-                      >
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">{u.client_count}</td>
-                    <td className="px-4 py-3">{u.assessment_count}</td>
-                  </tr>
+              <div className="grid grid-cols-1 gap-3">
+                {filtered.map((clause) => (
+                  <div key={clause.id} className="bg-[#141418] rounded-xl border border-[#26262C] p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#2A1517] text-[#FF6B6B] border border-[#4A2024]">
+                          {clause.clause_id}
+                        </span>
+                        <h3 className="text-sm font-bold text-[#F4F4F5]">{clause.title}</h3>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#18181D] text-[#A1A1AA] border border-[#2A2A32]">
+                          {clause.category}
+                        </span>
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#16161B] text-[#F4F4F5] border border-[#2A2A32] font-semibold">
+                          {clause.irdai_product_tier}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditClause(clause)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#2A2A32] bg-[#16161B] hover:bg-[#1E1E25] hover:border-[#3A3A44] text-xs font-semibold text-[#E4E4E7] transition"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[#E84C3D]" /> Edit Clause Live
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteClause(clause.clause_id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs font-semibold transition"
+                          title="Delete clause from ChromaDB"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <pre className="whitespace-pre-wrap font-sans text-xs text-[#D4D4D8] bg-[#0B0B0D] p-3 rounded-lg border border-[#232329]">
+                      {clause.document}
+                    </pre>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </main>
+              </div>
+            </div>
+          )}
+
+          {tab === 'versions' && (
+            <div className="bg-[#121216] border border-[#232329] rounded-xl p-5 space-y-3">
+              {versions.length === 0 ? (
+                <div className="bg-[#141418] rounded-xl border border-[#26262C] p-6 text-xs text-[#71717A]">
+                  No policy versions recorded yet.
+                </div>
+              ) : (
+                versions.map((ver) => (
+                  <div
+                    key={ver.id}
+                    className={`bg-[#141418] rounded-xl border p-4 space-y-2.5 ${
+                      ver.is_active ? 'border-emerald-500/45 ring-1 ring-emerald-500/20' : 'border-[#26262C]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#18181D] border border-[#2A2A32] text-[#F4F4F5]">
+                          {ver.version_tag}
+                        </span>
+                        {ver.is_active && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-[#22C55E] border border-emerald-500/30">
+                            ACTIVE
+                          </span>
+                        )}
+                        <span className="text-xs text-[#A1A1AA]">Effective: {ver.effective_date}</span>
+                      </div>
+                      <span className="text-[11px] font-mono text-[#71717A]">
+                        {ver.updated_by || 'system'} • {new Date(ver.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    {ver.change_note && <p className="text-xs text-[#D4D4D8]">{ver.change_note}</p>}
+                    <pre className="text-[11px] font-mono bg-[#0B0B0D] text-[#22C55E] border border-[#232329] rounded-lg p-3 overflow-x-auto">
+                      {JSON.stringify(ver.parameters_json, null, 2)}
+                    </pre>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'users' && (
+            <div className="bg-[#121216] rounded-xl border border-[#232329] overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#141418] text-[#71717A] font-mono text-[11px] uppercase tracking-wider border-b border-[#232329]">
+                  <tr>
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Email</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Clients</th>
+                    <th className="px-4 py-3">Assessments</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#232329]">
+                  {users.map((u) => (
+                    <tr key={u.id} className="hover:bg-[#18181D] transition">
+                      <td className="px-4 py-3 font-semibold text-[#F4F4F5]">{u.full_name}</td>
+                      <td className="px-4 py-3 text-[#A1A1AA] font-mono">{u.email}</td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
+                            u.role === 'ADMIN'
+                              ? 'bg-[#F5A623]/15 text-[#F5A623] border-[#F5A623]/30'
+                              : 'bg-[#2A1517] text-[#FF6B6B] border-[#4A2024]'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[#F4F4F5]">{u.client_count}</td>
+                      <td className="px-4 py-3 font-mono text-[#F4F4F5]">{u.assessment_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </main>
+      </div>
 
       {/* Live Clause Editor Modal */}
       {editing && (
-        <div className="fixed inset-0 bg-slate-950/50 flex items-center justify-center p-4 z-50 overflow-y-auto">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
           <form
             onSubmit={handleSaveClause}
-            className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full p-6 space-y-4 shadow-xl"
+            className="bg-[#141418] rounded-xl border border-[#26262C] max-w-2xl w-full p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                Live Edit Clause <span className="font-mono text-indigo-700">{editing.clause_id}</span>
+              <h3 className="text-base font-bold text-[#F4F4F5]">
+                Live Edit Clause <span className="font-mono text-[#FF6B6B]">{editing.clause_id}</span>
               </h3>
-              <button type="button" onClick={() => setEditing(null)} className="text-slate-400 hover:text-slate-700">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="text-[#71717A] hover:text-[#F4F4F5]"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Title</label>
+                <label className="font-semibold text-[#A1A1AA] block mb-1">Title</label>
                 <input
                   value={editing.title}
                   onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 border border-[#2A2A32] bg-[#16161B] text-[#F4F4F5] rounded-lg outline-none focus:border-[#E84C3D]"
                   required
                 />
               </div>
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">IRDAI Product Tier</label>
+                <label className="font-semibold text-[#A1A1AA] block mb-1">IRDAI Product Tier</label>
                 <select
                   value={editing.irdai_product_tier}
                   onChange={(e) =>
@@ -530,7 +707,7 @@ export function AdminPortal() {
                       irdai_product_tier: e.target.value as GuidelineClause['irdai_product_tier'],
                     })
                   }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-3 py-2 border border-[#2A2A32] rounded-lg bg-[#16161B] text-[#F4F4F5] outline-none focus:border-[#E84C3D]"
                 >
                   <option value="ALL">ALL</option>
                   <option value="BSUS">BSUS</option>
@@ -542,20 +719,20 @@ export function AdminPortal() {
             </div>
 
             {Object.keys(editingParams).length > 0 && (
-              <div className="p-3 rounded-lg bg-indigo-50/70 border border-indigo-200 space-y-2">
-                <div className="text-xs font-bold text-indigo-900">
+              <div className="p-3 rounded-lg bg-[#111114] border border-[#232329] space-y-2">
+                <div className="text-xs font-bold text-[#FF6B6B]">
                   Validated Deterministic Policy Parameters ({editing.clause_id})
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   {Object.entries(editingParams).map(([key, val]) => (
                     <div key={key}>
-                      <label className="font-mono text-[11px] text-indigo-800 block mb-0.5">{key}</label>
+                      <label className="font-mono text-[11px] text-[#A1A1AA] block mb-0.5">{key}</label>
                       <input
                         type="number"
                         step="any"
                         value={val}
                         onChange={(e) => setEditingParams({ ...editingParams, [key]: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-indigo-300 rounded bg-white font-mono"
+                        className="w-full px-2.5 py-1.5 border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] font-mono outline-none focus:border-[#E84C3D]"
                       />
                     </div>
                   ))}
@@ -564,14 +741,14 @@ export function AdminPortal() {
             )}
 
             <div>
-              <label className="font-semibold text-slate-700 text-xs block mb-1">
+              <label className="font-semibold text-[#A1A1AA] text-xs block mb-1">
                 Clause Text &amp; Quantitative Thresholds (Markdown)
               </label>
               <textarea
                 rows={9}
                 value={editing.document}
                 onChange={(e) => setEditing({ ...editing, document: e.target.value })}
-                className="w-full font-mono text-xs p-3 border border-slate-300 rounded-lg"
+                className="w-full font-mono text-xs p-3 bg-[#0B0B0D] text-[#E4E4E7] border border-[#232329] rounded-lg outline-none focus:border-[#E84C3D]"
                 required
               />
             </div>
@@ -580,14 +757,14 @@ export function AdminPortal() {
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="px-3 py-2 text-xs font-semibold text-slate-600 rounded-lg border border-slate-300"
+                className="px-3.5 py-2 text-xs font-semibold text-[#A1A1AA] bg-[#16161B] rounded-lg border border-[#2A2A32]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 rounded-lg coral-glow"
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving ? 'Re-indexing...' : 'Save & Publish Policy Update'}
@@ -599,14 +776,18 @@ export function AdminPortal() {
 
       {/* Create User Modal */}
       {showNewUserModal && (
-        <div className="fixed inset-0 bg-slate-950/50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleCreateUser}
-            className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl"
+            className="bg-[#141418] rounded-xl border border-[#26262C] max-w-md w-full p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Create Underwriter / Admin User</h3>
-              <button type="button" onClick={() => setShowNewUserModal(false)} className="text-slate-400">
+              <h3 className="text-base font-bold text-[#F4F4F5]">Create Underwriter / Admin User</h3>
+              <button
+                type="button"
+                onClick={() => setShowNewUserModal(false)}
+                className="text-[#71717A] hover:text-[#F4F4F5]"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -617,7 +798,7 @@ export function AdminPortal() {
                 placeholder="Full Name"
                 value={newUserForm.full_name}
                 onChange={(e) => setNewUserForm({ ...newUserForm, full_name: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg outline-none focus:border-[#E84C3D]"
               />
               <input
                 type="email"
@@ -625,7 +806,7 @@ export function AdminPortal() {
                 placeholder="Email (e.g. ananya@omnirisk.in)"
                 value={newUserForm.email}
                 onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg outline-none focus:border-[#E84C3D]"
               />
               <input
                 type="password"
@@ -634,12 +815,12 @@ export function AdminPortal() {
                 placeholder="Password (>=8 chars, upper, lower, digit)"
                 value={newUserForm.password}
                 onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg outline-none focus:border-[#E84C3D]"
               />
               <select
                 value={newUserForm.role}
                 onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value as RoleType })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 border border-[#2A2A32] rounded-lg bg-[#16161B] text-[#F4F4F5] outline-none focus:border-[#E84C3D]"
               >
                 <option value="UNDERWRITER">UNDERWRITER</option>
                 <option value="ADMIN">ADMIN</option>
@@ -649,14 +830,14 @@ export function AdminPortal() {
               <button
                 type="button"
                 onClick={() => setShowNewUserModal(false)}
-                className="px-3 py-2 text-xs font-semibold text-slate-600 rounded-lg border border-slate-300"
+                className="px-3.5 py-2 text-xs font-semibold text-[#A1A1AA] bg-[#16161B] rounded-lg border border-[#2A2A32]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg"
+                className="px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 rounded-lg coral-glow"
               >
                 Create User
               </button>

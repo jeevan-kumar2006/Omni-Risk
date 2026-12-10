@@ -56,27 +56,27 @@ function StatusBadge({ step }: { step: StepStateResponse }) {
   const payload = step.extracted_json || {};
   if (step.status === 'SKIPPED') {
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30">
         SKIPPED
       </span>
     );
   }
   if (step.step_number === 3 && payload.fire_noc_status === 'EXPIRED') {
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-200">
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
         EXPIRED NOC
       </span>
     );
   }
   if (step.status === 'UPLOADED' || step.status === 'MANUAL') {
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
         {step.status}
       </span>
     );
   }
   return (
-    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-[#18181D] text-[#71717A] border border-[#2A2A32]">
       PENDING
     </span>
   );
@@ -182,7 +182,7 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
   return (
     <div className="space-y-4">
       {errorMsg && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
@@ -199,17 +199,17 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
           return (
             <div
               key={meta.number}
-              className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between"
+              className="bg-[#141418] rounded-xl border border-[#26262C] p-4 flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="p-2 rounded-lg bg-indigo-50 text-indigo-700">
+                    <div className="p-2 rounded-lg bg-[#2A1517] border border-[#4A2024] text-[#E84C3D]">
                       <Icon className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-900">{meta.title}</h3>
-                      <p className="text-xs text-slate-500">{meta.subtitle}</p>
+                      <h3 className="text-sm font-semibold text-[#F4F4F5]">{meta.title}</h3>
+                      <p className="text-xs text-[#71717A]">{meta.subtitle}</p>
                     </div>
                   </div>
                   <StatusBadge step={step} />
@@ -217,14 +217,14 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
 
                 {/* Extraction Confidence & Review Strip */}
                 {extMeta && (
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200">
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-[#111114] border border-[#232329]">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-slate-700">{extMeta.provenance}</span>
-                      <span className="text-slate-600">
-                        Confidence: <strong>{Math.round(extMeta.confidence * 100)}%</strong>
+                      <span className="font-mono text-[#A1A1AA]">{extMeta.provenance}</span>
+                      <span className="text-[#71717A]">
+                        Confidence: <strong className="text-[#F4F4F5] font-mono">{Math.round(extMeta.confidence * 100)}%</strong>
                       </span>
                       {step.vector_sync_status && step.vector_sync_status !== 'SYNCED' && (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 font-semibold">
                           Vector: {step.vector_sync_status}
                         </span>
                       )}
@@ -234,12 +234,12 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleApproveReview(meta.number)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F5A623] hover:brightness-110 text-[#0B0B0D] font-semibold"
                       >
                         <ShieldCheck className="w-3 h-3" /> Needs Review • Approve
                       </button>
                     ) : extMeta.reviewed_by ? (
-                      <span className="text-emerald-700 font-semibold">
+                      <span className="text-[#22C55E] font-semibold font-mono">
                         Verified by {extMeta.reviewed_by}
                       </span>
                     ) : null}
@@ -247,35 +247,35 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                 )}
 
                 {extMeta?.warnings && extMeta.warnings.length > 0 && (
-                  <div className="mt-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
+                  <div className="mt-1.5 text-[11px] text-[#F5A623] bg-[#F5A623]/10 border border-[#F5A623]/30 rounded px-2.5 py-1">
                     {extMeta.warnings.join(' | ')}
                   </div>
                 )}
 
                 {/* Extracted Summary Preview */}
                 {step.extracted_json ? (
-                  <div className="mt-3 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                  <div className="mt-3 p-3 rounded-lg bg-[#0B0B0D] border border-[#232329] text-xs space-y-1.5">
                     {step.source_document && (
-                      <div className="flex items-center justify-between text-slate-500 pb-1 border-b border-slate-200">
+                      <div className="flex items-center justify-between text-[#71717A] pb-1.5 border-b border-[#232329]">
                         <span>Source Document</span>
-                        <span className="font-mono text-[11px] text-slate-800">{step.source_document}</span>
+                        <span className="font-mono text-[11px] text-[#F4F4F5]">{step.source_document}</span>
                       </div>
                     )}
                     {meta.number === 1 && (
                       <>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">GSTIN / PIN</span>
-                          <span className="font-medium text-slate-900">
+                          <span className="text-[#71717A]">GSTIN / PIN</span>
+                          <span className="font-mono font-medium text-[#F4F4F5]">
                             {String(data.gstin || '—')} • {String(data.pincode || '—')}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">Occupancy</span>
-                          <span className="font-medium text-slate-900">{String(data.occupancy_type || '—')}</span>
+                          <span className="text-[#71717A]">Occupancy</span>
+                          <span className="font-medium text-[#F4F4F5]">{String(data.occupancy_type || '—')}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">Reinstatement / Sum Insured</span>
-                          <span className="font-semibold text-indigo-700">
+                          <span className="text-[#71717A]">Reinstatement / Sum Insured</span>
+                          <span className="font-mono font-semibold text-[#FF6B6B]">
                             {formatInrCompact(Number(data.reinstatement_value_inr))} /{' '}
                             {formatInrCompact(Number(data.sum_insured_inr))}
                           </span>
@@ -285,21 +285,21 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                     {meta.number === 2 && (
                       <>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">Roof &amp; Age</span>
-                          <span className="font-medium text-slate-900">
+                          <span className="text-[#71717A]">Roof &amp; Age</span>
+                          <span className="font-medium text-[#F4F4F5]">
                             {data.roof_construction ? `${data.roof_construction} (${data.building_age_years} yrs)` : 'SKIPPED'}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">Floor Area / Seismic</span>
-                          <span className="font-medium text-slate-900">
+                          <span className="text-[#71717A]">Floor Area / Seismic</span>
+                          <span className="font-medium text-[#F4F4F5]">
                             {data.floor_area_sqft ? `${Number(data.floor_area_sqft).toLocaleString('en-IN')} sq.ft.` : '—'} •{' '}
                             {String(data.bis_seismic_zone || '—')}
                           </span>
                         </div>
                         <div className="flex justify-between gap-3">
-                          <span className="text-slate-500 shrink-0">STFI Proximity</span>
-                          <span className="font-medium text-slate-900 text-right">
+                          <span className="text-[#71717A] shrink-0">STFI Proximity</span>
+                          <span className="font-medium text-[#F4F4F5] text-right">
                             {String(data.stfi_flood_proximity || 'Unverified')}
                           </span>
                         </div>
@@ -308,15 +308,15 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                     {meta.number === 3 && (
                       <>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">Fire NOC Status</span>
-                          <span className="font-semibold text-slate-900">
+                          <span className="text-[#71717A]">Fire NOC Status</span>
+                          <span className="font-semibold text-[#F4F4F5]">
                             {String(data.fire_noc_status || 'MISSING')}
                             {data.fire_noc_expiry_date ? ` (Exp: ${String(data.fire_noc_expiry_date)})` : ''}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">NBC Group / Sprinklers</span>
-                          <span className="font-medium text-slate-900">
+                          <span className="text-[#71717A]">NBC Group / Sprinklers</span>
+                          <span className="font-medium text-[#F4F4F5]">
                             {String(data.nbc_group || '—')} •{' '}
                             {data.sprinkler_installed === true
                               ? 'Sprinklers Installed'
@@ -330,16 +330,16 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                     {meta.number === 4 && (
                       <>
                         <div className="flex justify-between">
-                          <span className="text-slate-500">3-Yr Claims / Loss</span>
-                          <span className="font-semibold text-slate-900">
+                          <span className="text-[#71717A]">3-Yr Claims / Loss</span>
+                          <span className="font-semibold text-[#F4F4F5]">
                             {data.prior_claims_count_3yr !== null && data.prior_claims_count_3yr !== undefined
                               ? `${data.prior_claims_count_3yr} claims • ${formatInrCompact(Number(data.total_loss_inr || 0))}`
                               : 'UNVERIFIED'}
                           </span>
                         </div>
                         <div className="flex justify-between gap-2">
-                          <span className="text-slate-500 shrink-0">Perils</span>
-                          <span className="font-medium text-slate-900 text-right">
+                          <span className="text-[#71717A] shrink-0">Perils</span>
+                          <span className="font-medium text-[#F4F4F5] text-right">
                             {Array.isArray(data.peril_categories) && data.peril_categories.length > 0
                               ? data.peril_categories.join(', ')
                               : String(data.claims_history || 'None')}
@@ -349,40 +349,43 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                     )}
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-slate-400 italic">
+                  <p className="mt-3 text-xs text-[#71717A] italic">
                     No document parsed yet. Upload PDF for immediate extraction or skip step.
                   </p>
                 )}
 
                 {meta.number === 1 && showStep1Manual && (
-                  <form onSubmit={handleStep1ManualSubmit} className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
-                    <div className="text-xs font-semibold text-amber-900">
+                  <form
+                    onSubmit={handleStep1ManualSubmit}
+                    className="mt-3 p-3 rounded-lg bg-[#F5A623]/10 border border-[#F5A623]/30 space-y-2"
+                  >
+                    <div className="text-xs font-semibold text-[#F5A623]">
                       Step 1 Manual Fallback (Marks valuation_status: UNVERIFIED)
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <input
-                        className="px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="15-char GSTIN (e.g. 29AABCU9603R1ZM)"
                         value={manualForm.gstin}
                         onChange={(e) => setManualForm({ ...manualForm, gstin: e.target.value })}
                         required
                       />
                       <input
-                        className="px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="6-digit PIN (e.g. 560001)"
                         value={manualForm.pincode}
                         onChange={(e) => setManualForm({ ...manualForm, pincode: e.target.value })}
                         required
                       />
                       <input
-                        className="col-span-2 px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="col-span-2 px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="Legal Entity Name"
                         value={manualForm.legal_entity_name}
                         onChange={(e) => setManualForm({ ...manualForm, legal_entity_name: e.target.value })}
                         required
                       />
                       <input
-                        className="col-span-2 px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="col-span-2 px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="Occupancy Type (e.g. IT Software Office)"
                         value={manualForm.occupancy_type}
                         onChange={(e) => setManualForm({ ...manualForm, occupancy_type: e.target.value })}
@@ -390,7 +393,7 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                       />
                       <input
                         type="number"
-                        className="px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="Reinstatement Value INR"
                         value={manualForm.reinstatement_value_inr}
                         onChange={(e) => setManualForm({ ...manualForm, reinstatement_value_inr: e.target.value })}
@@ -398,7 +401,7 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                       />
                       <input
                         type="number"
-                        className="px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"
+                        className="px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#F5A623]"
                         placeholder="Sum Insured INR"
                         value={manualForm.sum_insured_inr}
                         onChange={(e) => setManualForm({ ...manualForm, sum_insured_inr: e.target.value })}
@@ -408,7 +411,7 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                     <button
                       type="submit"
                       disabled={isBusy}
-                      className="w-full py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded"
+                      className="w-full py-1.5 bg-[#F5A623] hover:brightness-110 text-[#0B0B0D] text-xs font-bold rounded transition"
                     >
                       Save Manual Fallback &amp; Mark Unverified
                     </button>
@@ -416,8 +419,8 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                 )}
               </div>
 
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <label className="flex-1 cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+              <div className="mt-4 pt-3 border-t border-[#232329] flex items-center justify-between gap-2">
+                <label className="flex-1 cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 text-white text-xs font-semibold transition">
                   <Upload className="w-3.5 h-3.5" />
                   {isBusy ? 'Parsing...' : 'Upload PDF (max 10 MB)'}
                   <input
@@ -438,9 +441,9 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
                   disabled={isBusy}
                   onClick={() => void handleSkip(meta.number)}
                   title={meta.skipNote}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 hover:bg-amber-50 hover:border-amber-300 text-slate-700 text-xs font-semibold transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A2A32] bg-[#16161B] hover:bg-[#1E1E25] hover:border-[#F5A623]/50 text-[#A1A1AA] hover:text-[#F4F4F5] text-xs font-semibold transition"
                 >
-                  <SkipForward className="w-3.5 h-3.5 text-amber-600" />
+                  <SkipForward className="w-3.5 h-3.5 text-[#F5A623]" />
                   {meta.number === 1 ? 'Manual Skip' : 'Skip Step'}
                 </button>
               </div>
@@ -449,10 +452,10 @@ export function OnboardingWizard({ client, onClientUpdated }: OnboardingWizardPr
         })}
       </div>
 
-      <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center gap-2">
-        <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
+      <div className="p-3.5 rounded-xl bg-[#141418] border border-[#26262C] text-xs text-[#A1A1AA] flex items-center gap-2.5">
+        <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
         <span>
-          <strong>Split-Pipeline SLA:</strong> Every uploaded PDF is parsed &amp; embedded immediately on step upload,
+          <strong className="text-[#F4F4F5]">Split-Pipeline SLA:</strong> Every uploaded PDF is parsed &amp; embedded immediately on step upload,
           so running the Risk Assessment queries pre-extracted SQLite JSONs + ChromaDB without PDF parsing overhead.
         </span>
       </div>

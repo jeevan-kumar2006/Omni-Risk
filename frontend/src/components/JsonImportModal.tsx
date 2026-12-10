@@ -63,25 +63,29 @@ export function JsonImportModal({ onClose, onImported }: JsonImportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full p-6 space-y-4 shadow-2xl"
+        className="bg-[#141418] rounded-xl border border-[#26262C] max-w-2xl w-full p-6 space-y-4 shadow-2xl"
       >
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-indigo-50 text-indigo-700">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-lg bg-[#2A1517] border border-[#4A2024] text-[#E84C3D]">
               <FileJson className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Import Normalized Client Profile (JSON)</h3>
-              <p className="text-xs text-slate-500">
-                Supports flat profile fields or nested <code className="font-mono">steps: {'{1..4}'}</code> schemas.
+              <h3 className="text-base font-bold text-[#F4F4F5]">Import Normalized Client Profile (JSON)</h3>
+              <p className="text-xs text-[#A1A1AA]">
+                Supports flat profile fields or nested <code className="font-mono text-[#F4F4F5]">steps: {'{1..4}'}</code> schemas.
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700">
-            <X className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#71717A] hover:text-[#F4F4F5] hover:bg-[#1E1E25] transition"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -90,37 +94,37 @@ export function JsonImportModal({ onClose, onImported }: JsonImportModalProps) {
           spellCheck={false}
           value={jsonText}
           onChange={(e) => setJsonText(e.target.value)}
-          className="w-full font-mono text-xs bg-slate-950 text-emerald-300 p-4 rounded-xl border border-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+          className="w-full font-mono text-xs bg-[#0B0B0D] text-[#22C55E] p-4 rounded-xl border border-[#232329] focus:border-[#E84C3D] focus:ring-1 focus:ring-[#E84C3D] outline-none"
         />
 
-        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-[#A1A1AA] cursor-pointer">
           <input
             type="checkbox"
             checked={runAssessment}
             onChange={(e) => setRunAssessment(e.target.checked)}
-            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            className="rounded border-[#2A2A32] bg-[#16161B] text-[#E84C3D] focus:ring-[#E84C3D]"
           />
           Run immediate pre-underwriting risk assessment after import
         </label>
 
         {errorMsg && (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
             {errorMsg}
           </div>
         )}
 
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-2 text-xs font-semibold text-slate-600 rounded-lg border border-slate-300"
+            className="px-3.5 py-2 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] bg-[#16161B] hover:bg-[#1E1E25] rounded-lg border border-[#2A2A32] transition"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 disabled:opacity-60 rounded-lg transition coral-glow"
           >
             <UploadCloud className="w-4 h-4" />
             {submitting ? 'Importing...' : 'Import JSON Profile'}

@@ -30,57 +30,61 @@ interface RiskScorecardProps {
 
 const TIER_STYLES: Record<
   IndianRiskBrief['overall_risk_tier'],
-  { bg: string; border: string; badge: string; text: string; icon: React.ComponentType<{ className?: string }> }
+  { bg: string; border: string; badge: string; text: string; iconBg: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   Low: {
-    bg: 'bg-emerald-50',
-    border: 'border-emerald-300',
-    badge: 'bg-emerald-600 text-white',
-    text: 'text-emerald-900',
+    bg: 'bg-[#141418]',
+    border: 'border-emerald-500/35',
+    badge: 'bg-emerald-500/15 text-[#22C55E] border border-emerald-500/30',
+    text: 'text-[#22C55E]',
+    iconBg: 'bg-emerald-500/15 text-[#22C55E] border border-emerald-500/30',
     icon: ShieldCheck,
   },
   Moderate: {
-    bg: 'bg-amber-50',
-    border: 'border-amber-300',
-    badge: 'bg-amber-500 text-white',
-    text: 'text-amber-950',
+    bg: 'bg-[#141418]',
+    border: 'border-[#F5A623]/40',
+    badge: 'bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30',
+    text: 'text-[#F5A623]',
+    iconBg: 'bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30',
     icon: AlertTriangle,
   },
   High: {
-    bg: 'bg-orange-50',
-    border: 'border-orange-300',
-    badge: 'bg-orange-600 text-white',
-    text: 'text-orange-950',
+    bg: 'bg-[#141418]',
+    border: 'border-orange-500/40',
+    badge: 'bg-orange-500/15 text-orange-400 border border-orange-500/30',
+    text: 'text-orange-400',
+    iconBg: 'bg-orange-500/15 text-orange-400 border border-orange-500/30',
     icon: ShieldAlert,
   },
   Decline: {
-    bg: 'bg-rose-50',
-    border: 'border-rose-300',
-    badge: 'bg-rose-700 text-white',
-    text: 'text-rose-950',
+    bg: 'bg-[#141418]',
+    border: 'border-rose-500/45',
+    badge: 'bg-rose-500/15 text-rose-400 border border-rose-500/30',
+    text: 'text-rose-400',
+    iconBg: 'bg-rose-500/15 text-rose-400 border border-rose-500/30',
     icon: AlertOctagon,
   },
 };
 
 const SEVERITY_BADGE: Record<string, string> = {
-  Warning: 'bg-amber-100 text-amber-800 border-amber-200',
-  Major: 'bg-orange-100 text-orange-800 border-orange-200',
-  Critical: 'bg-rose-100 text-rose-800 border-rose-200',
+  Warning: 'bg-[#F5A623]/15 text-[#F5A623] border-[#F5A623]/30',
+  Major: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
+  Critical: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
 };
 
 const RULE_STATUS_BADGE: Record<RuleEvaluationStatus, string> = {
-  PASS: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  BREACH: 'bg-rose-100 text-rose-800 border-rose-200',
-  UNKNOWN: 'bg-amber-100 text-amber-800 border-amber-200',
-  NOT_APPLICABLE: 'bg-slate-100 text-slate-600 border-slate-200',
-  INSUFFICIENT_EVIDENCE: 'bg-orange-100 text-orange-900 border-orange-200',
+  PASS: 'bg-emerald-500/15 text-[#22C55E] border-emerald-500/30',
+  BREACH: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+  UNKNOWN: 'bg-[#F5A623]/15 text-[#F5A623] border-[#F5A623]/30',
+  NOT_APPLICABLE: 'bg-[#18181D] text-[#A1A1AA] border-[#2A2A32]',
+  INSUFFICIENT_EVIDENCE: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
 };
 
 const COND_STATUS_BADGE: Record<BindingConditionStatus, string> = {
-  OPEN: 'bg-slate-100 text-slate-700 border-slate-200',
-  EVIDENCE_SUBMITTED: 'bg-amber-100 text-amber-800 border-amber-200',
-  VERIFIED: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  WAIVED: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+  OPEN: 'bg-[#18181D] text-[#A1A1AA] border-[#2A2A32]',
+  EVIDENCE_SUBMITTED: 'bg-[#F5A623]/15 text-[#F5A623] border-[#F5A623]/30',
+  VERIFIED: 'bg-emerald-500/15 text-[#22C55E] border-emerald-500/30',
+  WAIVED: 'bg-[#2A1517] text-[#FF6B6B] border-[#4A2024]',
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -181,9 +185,9 @@ export function RiskScorecard({
   };
 
   return (
-    <div className="space-y-5 print:space-y-4">
+    <div className="space-y-5 print:space-y-4 print-reset">
       {isWhatIfPreview && (
-        <div className="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-[#F5A623]/40 bg-[#F5A623]/10 px-4 py-3 text-xs text-[#F5A623] flex items-center justify-between gap-2">
           <span>
             <strong>Non-Destructive What-If Preview:</strong> Calculated in-memory from temporary JSON edits. Database steps and audit history were not modified.
           </span>
@@ -191,10 +195,10 @@ export function RiskScorecard({
       )}
 
       {/* Decision Verdict Banner */}
-      <div className={`rounded-xl border-2 p-5 ${style.bg} ${style.border}`}>
+      <div className={`rounded-xl border p-5 ${style.bg} ${style.border}`}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className={`p-3 rounded-xl ${style.badge}`}>
+            <div className={`p-3 rounded-xl ${style.iconBg}`}>
               <TierIcon className="w-6 h-6" />
             </div>
             <div>
@@ -203,58 +207,58 @@ export function RiskScorecard({
                   {brief.overall_risk_tier} Risk
                   {brief.overall_risk_tier === 'High' ? ' (Conditional Approval)' : ''}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-900 text-white">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-[#18181D] text-[#F4F4F5] border border-[#2A2A32]">
                   IRDAI: {brief.recommended_irdai_product}
                 </span>
                 {brief.policy_version && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-white/80 text-slate-700 border border-slate-300">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[#16161B] text-[#A1A1AA] border border-[#2A2A32]">
                     Policy {brief.policy_version}
                   </span>
                 )}
               </div>
-              <p className={`text-sm font-semibold mt-1 ${style.text}`}>
+              <p className={`text-sm font-semibold mt-1.5 ${style.text}`}>
                 {IRDAI_PRODUCT_LABELS[brief.recommended_irdai_product] || brief.recommended_irdai_product}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="bg-white/90 border border-slate-200 rounded-lg px-3.5 py-2 text-right">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+            <div className="bg-[#111114] border border-[#232329] rounded-lg px-3.5 py-2 text-right">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#71717A] font-semibold">
                 Min. Applicable Deductible
               </div>
-              <div className="text-sm font-bold text-slate-900">
+              <div className="text-sm font-mono font-bold text-[#F4F4F5] mt-0.5">
                 {formatInrExact(brief.applicable_deductible_inr)}{' '}
-                <span className="text-xs font-normal text-slate-500">
+                <span className="text-xs font-normal text-[#A1A1AA]">
                   ({formatInrCompact(brief.applicable_deductible_inr)})
                 </span>
               </div>
             </div>
 
             {execSeconds && (
-              <div className="bg-white/90 border border-emerald-200 rounded-lg px-3.5 py-2 text-right">
-                <div className="text-[11px] uppercase tracking-wider text-emerald-700 font-semibold flex items-center gap-1 justify-end">
+              <div className="bg-[#111114] border border-emerald-500/30 rounded-lg px-3.5 py-2 text-right">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-[#22C55E] font-semibold flex items-center gap-1 justify-end">
                   <Clock className="w-3 h-3" /> Execution Latency
                 </div>
-                <div className="text-sm font-bold text-emerald-800">
+                <div className="text-sm font-mono font-bold text-[#22C55E] mt-0.5">
                   {execSeconds}s{' '}
-                  <span className="text-[11px] font-medium text-emerald-600">/ &lt;20s SLA</span>
+                  <span className="text-[11px] font-medium text-[#71717A]">/ &lt;20s SLA</span>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        <p className="mt-4 text-sm text-slate-800 leading-relaxed bg-white/75 rounded-lg p-3.5 border border-white">
+        <p className="mt-4 text-sm text-[#E4E4E7] leading-relaxed bg-[#0B0B0D] rounded-lg p-3.5 border border-[#232329]">
           {brief.executive_summary}
         </p>
 
         {/* Provenance & Export Actions */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#71717A]">
           <div className="flex items-center gap-3 flex-wrap font-mono">
-            {brief.model_used && <span>Model: {brief.model_used}</span>}
-            {brief.prompt_version && <span>Prompt: {brief.prompt_version}</span>}
-            {brief.assessment_id && <span>Audit: {brief.assessment_id.slice(0, 8)}</span>}
+            {brief.model_used && <span>Model: <span className="text-[#A1A1AA]">{brief.model_used}</span></span>}
+            {brief.prompt_version && <span>Prompt: <span className="text-[#A1A1AA]">{brief.prompt_version}</span></span>}
+            {brief.assessment_id && <span>Audit: <span className="text-[#A1A1AA]">{brief.assessment_id.slice(0, 8)}</span></span>}
           </div>
           <div className="flex items-center gap-2 print:hidden">
             <button
@@ -266,9 +270,9 @@ export function RiskScorecard({
                   'application/json'
                 )
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] hover:border-[#3A3A44] text-[#E4E4E7] font-semibold transition"
             >
-              <Download className="w-3 h-3" /> Export JSON
+              <Download className="w-3 h-3 text-[#E84C3D]" /> Export JSON
             </button>
             <button
               type="button"
@@ -279,16 +283,16 @@ export function RiskScorecard({
                   'text/markdown'
                 )
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] hover:border-[#3A3A44] text-[#E4E4E7] font-semibold transition"
             >
-              <FileText className="w-3 h-3" /> Export MD
+              <FileText className="w-3 h-3 text-[#F5A623]" /> Export MD
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] hover:border-[#3A3A44] text-[#E4E4E7] font-semibold transition"
             >
-              <Printer className="w-3 h-3" /> Print Report
+              <Printer className="w-3 h-3 text-[#22C55E]" /> Print Report
             </button>
           </div>
         </div>
@@ -296,11 +300,11 @@ export function RiskScorecard({
 
       {/* Insufficient Evidence Alert */}
       {brief.insufficient_evidence && (
-        <div className="rounded-xl border border-orange-300 bg-orange-50 p-4 text-xs text-orange-950 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+        <div className="rounded-xl border border-orange-500/35 bg-orange-500/10 p-4 text-xs text-orange-300 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
           <div>
-            <strong>Insufficient Documentary Evidence:</strong> One or more critical underwriting rules remain in{' '}
-            <code className="font-mono">UNKNOWN</code> or <code className="font-mono">INSUFFICIENT_EVIDENCE</code>{' '}
+            <strong className="text-orange-200">Insufficient Documentary Evidence:</strong> One or more critical underwriting rules remain in{' '}
+            <code className="font-mono text-orange-200">UNKNOWN</code> or <code className="font-mono text-orange-200">INSUFFICIENT_EVIDENCE</code>{' '}
             state. Final policy binding cannot rely on unverified assumptions.
           </div>
         </div>
@@ -308,12 +312,12 @@ export function RiskScorecard({
 
       {/* Skipped Documents Alert */}
       {brief.skipped_documents.length > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-          <div className="flex items-center gap-2 text-amber-900 font-bold text-sm mb-2">
-            <FileWarning className="w-4 h-4 text-amber-600" />
+        <div className="rounded-xl border border-[#F5A623]/35 bg-[#F5A623]/10 p-4">
+          <div className="flex items-center gap-2 text-[#F5A623] font-bold text-sm mb-2">
+            <FileWarning className="w-4 h-4 text-[#F5A623]" />
             Skipped / Unverified Onboarding Documents ({brief.skipped_documents.length})
           </div>
-          <ul className="list-disc list-inside text-xs text-amber-900 space-y-1">
+          <ul className="list-disc list-inside text-xs text-[#F5A623]/90 space-y-1">
             {brief.skipped_documents.map((doc, idx) => (
               <li key={idx}>{doc}</li>
             ))}
@@ -323,15 +327,15 @@ export function RiskScorecard({
 
       {/* Key Risk Indicators */}
       {brief.key_risk_indicators.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+        <div className="bg-[#141418] rounded-xl border border-[#26262C] p-4">
+          <h4 className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#71717A] mb-2.5">
             Key Risk Indicators
           </h4>
           <div className="flex flex-wrap gap-2">
             {brief.key_risk_indicators.map((kri, idx) => (
               <span
                 key={idx}
-                className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-medium border border-slate-200"
+                className="px-3 py-1.5 rounded-lg bg-[#16161B] text-[#E4E4E7] text-xs font-medium border border-[#2A2A32]"
               >
                 {kri}
               </span>
@@ -341,23 +345,23 @@ export function RiskScorecard({
       )}
 
       {/* Guideline Breaches Comparison Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <h4 className="text-sm font-bold text-slate-900">
+      <div id="section-critical-breaches" className="bg-[#141418] rounded-xl border border-[#26262C] overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#232329] bg-[#111114] flex items-center justify-between flex-wrap gap-2">
+          <h4 className="text-sm font-bold text-[#F4F4F5]">
             Guideline Breaches ({brief.guideline_breaches.length})
           </h4>
-          <span className="text-xs text-slate-500">Click a Clause ID to inspect policy evidence</span>
+          <span className="text-xs text-[#71717A]">Click a Clause ID to inspect policy evidence</span>
         </div>
 
         {brief.guideline_breaches.length === 0 ? (
-          <div className="p-6 text-center text-sm text-emerald-700 flex items-center justify-center gap-2">
+          <div className="p-6 text-center text-sm text-[#22C55E] flex items-center justify-center gap-2">
             <CheckCircle2 className="w-4 h-4" />
             No deterministic underwriting breaches detected across evaluated clauses.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+              <thead className="bg-[#111114] text-[#71717A] font-mono text-[11px] uppercase tracking-wider border-b border-[#232329]">
                 <tr>
                   <th className="px-4 py-2.5">Clause ID</th>
                   <th className="px-4 py-2.5">Severity</th>
@@ -366,14 +370,14 @@ export function RiskScorecard({
                   <th className="px-4 py-2.5">Source Doc</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#232329]">
                 {brief.guideline_breaches.map((b, idx) => (
-                  <tr key={`${b.clause_id}-${idx}`} className="hover:bg-slate-50/70">
+                  <tr key={`${b.clause_id}-${idx}`} className="hover:bg-[#18181D] transition">
                     <td className="px-4 py-3 whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => onSelectClause?.(b.clause_id)}
-                        className="font-mono font-bold text-indigo-700 hover:text-indigo-900 underline decoration-dotted"
+                        className="font-mono font-bold text-[#FF6B6B] hover:text-[#FF857A] underline decoration-dotted"
                       >
                         {b.clause_id}
                       </button>
@@ -387,9 +391,9 @@ export function RiskScorecard({
                         {b.severity}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-700">{b.policy_limit}</td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{b.client_actual_value}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{b.source_document}</td>
+                    <td className="px-4 py-3 text-[#A1A1AA]">{b.policy_limit}</td>
+                    <td className="px-4 py-3 font-medium text-[#F4F4F5]">{b.client_actual_value}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-[#71717A]">{b.source_document}</td>
                   </tr>
                 ))}
               </tbody>
@@ -400,47 +404,47 @@ export function RiskScorecard({
 
       {/* 5-State Deterministic Rule Evaluations Breakdown */}
       {brief.rule_evaluations && brief.rule_evaluations.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <h4 className="text-sm font-bold text-slate-900">
+        <div id="section-rule-evaluations" className="bg-[#141418] rounded-xl border border-[#26262C] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#232329] bg-[#111114] flex items-center justify-between flex-wrap gap-2">
+            <h4 className="text-sm font-bold text-[#F4F4F5]">
               Deterministic Rule Evaluations ({brief.rule_evaluations.length})
             </h4>
-            <span className="text-xs text-slate-500">5-State Underwriting Engine</span>
+            <span className="text-xs font-mono text-[#71717A]">5-State Underwriting Engine</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+              <thead className="bg-[#111114] text-[#71717A] font-mono text-[11px] uppercase tracking-wider border-b border-[#232329]">
                 <tr>
-                  <th className="px-4 py-2">Rule / Clause</th>
-                  <th className="px-4 py-2">State</th>
-                  <th className="px-4 py-2">Applicant Value</th>
-                  <th className="px-4 py-2">Explanation</th>
+                  <th className="px-4 py-2.5">Rule / Clause</th>
+                  <th className="px-4 py-2.5">State</th>
+                  <th className="px-4 py-2.5">Applicant Value</th>
+                  <th className="px-4 py-2.5">Explanation</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#232329]">
                 {brief.rule_evaluations.map((r) => (
-                  <tr key={r.rule_id} className="hover:bg-slate-50/70">
+                  <tr key={r.rule_id} className="hover:bg-[#18181D] transition">
                     <td className="px-4 py-2.5 whitespace-nowrap">
-                      <div className="font-mono font-bold text-slate-800">{r.rule_id}</div>
+                      <div className="font-mono font-bold text-[#F4F4F5]">{r.rule_id}</div>
                       <button
                         type="button"
                         onClick={() => onSelectClause?.(r.clause_id)}
-                        className="font-mono text-[11px] text-indigo-700 hover:underline"
+                        className="font-mono text-[11px] text-[#FF6B6B] hover:underline"
                       >
                         {r.clause_id}
                       </button>
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
                           RULE_STATUS_BADGE[r.status] || RULE_STATUS_BADGE.UNKNOWN
                         }`}
                       >
                         {r.status}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">{r.applicant_value}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{r.explanation}</td>
+                    <td className="px-4 py-2.5 text-[#E4E4E7]">{r.applicant_value}</td>
+                    <td className="px-4 py-2.5 text-[#A1A1AA]">{r.explanation}</td>
                   </tr>
                 ))}
               </tbody>
@@ -450,18 +454,18 @@ export function RiskScorecard({
       )}
 
       {/* Persistent Conditional Binding Workflow & Mandatory Endorsements */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+      <div id="section-binding-conditions" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-[#141418] rounded-xl border border-[#26262C] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-sm font-bold text-slate-900">
+            <h4 className="text-sm font-bold text-[#F4F4F5]">
               Conditional Binding Workflow (
               {conditions.length > 0 ? conditions.length : brief.conditional_binding_requirements.length})
             </h4>
-            <span className="text-[11px] text-slate-500">Backend Persisted</span>
+            <span className="text-[11px] font-mono text-[#71717A]">Backend Persisted</span>
           </div>
 
           {condError && (
-            <div className="p-2 rounded bg-rose-50 border border-rose-200 text-xs text-rose-700">
+            <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
               {condError}
             </div>
           )}
@@ -471,11 +475,11 @@ export function RiskScorecard({
               {conditions.map((cond) => {
                 const isBusy = busyCondId === cond.id;
                 return (
-                  <li key={cond.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-2 text-xs">
+                  <li key={cond.id} className="p-3 rounded-lg border border-[#232329] bg-[#0B0B0D] space-y-2 text-xs">
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-medium text-slate-900">{cond.condition_text}</span>
+                      <span className="font-medium text-[#F4F4F5]">{cond.condition_text}</span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border shrink-0 ${
                           COND_STATUS_BADGE[cond.status]
                         }`}
                       >
@@ -484,17 +488,17 @@ export function RiskScorecard({
                     </div>
 
                     {cond.evidence_note && (
-                      <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                      <div className="text-[11px] text-[#22C55E] bg-emerald-500/10 border border-emerald-500/25 rounded px-2.5 py-1">
                         Evidence: {cond.evidence_note}
                       </div>
                     )}
                     {cond.waiver_reason && (
-                      <div className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-1">
+                      <div className="text-[11px] text-[#FF6B6B] bg-[#2A1517] border border-[#4A2024] rounded px-2.5 py-1">
                         Waiver Reason: {cond.waiver_reason}
                       </div>
                     )}
                     {cond.updated_by && (
-                      <div className="text-[10px] text-slate-500 font-mono">
+                      <div className="text-[10px] text-[#71717A] font-mono">
                         Updated by {cond.updated_by}
                       </div>
                     )}
@@ -510,7 +514,7 @@ export function RiskScorecard({
                               ? 'Enter documentary evidence note or waiver reason...'
                               : 'Optional verification note...'
                           }
-                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                          className="w-full px-2.5 py-1.5 text-xs border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] outline-none focus:border-[#E84C3D]"
                         />
                         <div className="flex flex-wrap gap-1.5">
                           {cond.status === 'OPEN' && (
@@ -518,7 +522,7 @@ export function RiskScorecard({
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleTransitionCondition(cond, 'EVIDENCE_SUBMITTED')}
-                              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                              className="px-2.5 py-1 rounded bg-[#F5A623] hover:brightness-110 text-[#0B0B0D] text-[11px] font-bold transition"
                             >
                               Submit Evidence
                             </button>
@@ -528,7 +532,7 @@ export function RiskScorecard({
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleTransitionCondition(cond, 'VERIFIED')}
-                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                              className="px-2.5 py-1 rounded bg-[#22C55E] hover:brightness-110 text-[#0B0B0D] text-[11px] font-bold transition"
                             >
                               Verify Condition
                             </button>
@@ -537,7 +541,7 @@ export function RiskScorecard({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleTransitionCondition(cond, 'WAIVED')}
-                            className="px-2.5 py-1 rounded border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-[11px] font-semibold"
+                            className="px-2.5 py-1 rounded border border-[#E84C3D]/40 bg-[#2A1517]/60 text-[#FF6B6B] hover:bg-[#2A1517] text-[11px] font-semibold transition"
                           >
                             Waive (Audit Reason)
                           </button>
@@ -549,11 +553,11 @@ export function RiskScorecard({
               })}
             </ul>
           ) : brief.conditional_binding_requirements.length === 0 ? (
-            <p className="text-xs text-slate-500">No special pre-binding conditions required.</p>
+            <p className="text-xs text-[#71717A]">No special pre-binding conditions required.</p>
           ) : (
-            <ul className="space-y-2 text-xs text-slate-800">
+            <ul className="space-y-2 text-xs text-[#E4E4E7]">
               {brief.conditional_binding_requirements.map((req, idx) => (
-                <li key={idx} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <li key={idx} className="p-2.5 rounded-lg bg-[#0B0B0D] border border-[#232329]">
                   {req}
                 </li>
               ))}
@@ -561,16 +565,16 @@ export function RiskScorecard({
           )}
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-          <h4 className="text-sm font-bold text-slate-900 mb-3">
+        <div className="bg-[#141418] rounded-xl border border-[#26262C] p-4">
+          <h4 className="text-sm font-bold text-[#F4F4F5] mb-3">
             Mandatory Endorsements &amp; Loadings ({brief.mandatory_endorsements.length})
           </h4>
           {brief.mandatory_endorsements.length === 0 ? (
-            <p className="text-xs text-slate-500">Standard IRDAI policy wording applies.</p>
+            <p className="text-xs text-[#71717A]">Standard IRDAI policy wording applies.</p>
           ) : (
-            <ul className="space-y-2 text-xs text-slate-800">
+            <ul className="space-y-2 text-xs text-[#E4E4E7]">
               {brief.mandatory_endorsements.map((end, idx) => (
-                <li key={idx} className="p-2.5 rounded-lg bg-indigo-50/60 border border-indigo-100">
+                <li key={idx} className="p-2.5 rounded-lg bg-[#0B0B0D] border border-[#232329]">
                   {end}
                 </li>
               ))}

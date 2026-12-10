@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Lock, Mail, ArrowRight, ExternalLink, Sparkles } from 'lucide-react';
-import { API_BASE_URL } from '../api/client';
+import { ShieldCheck, Lock, Mail, ArrowRight, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage() {
@@ -38,94 +37,98 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 flex items-center justify-center p-6">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
+    <div className="min-h-screen bg-[#0B0B0D] flex items-center justify-center p-6 relative overflow-hidden">
+      {/* Subtle ambient obsidian glow */}
+      <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 w-[720px] h-[360px] rounded-full bg-[#E84C3D]/10 blur-[120px]" />
+
+      <div className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 bg-[#141418] rounded-2xl shadow-2xl overflow-hidden border border-[#26262C]">
         {/* Left Brand Panel */}
-        <div className="bg-slate-900 text-white p-8 flex flex-col justify-between">
+        <div className="bg-[#111114] text-[#F4F4F5] p-8 flex flex-col justify-between border-b md:border-b-0 md:border-r border-[#232329]">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-medium mb-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#2A1517] border border-[#4A2024] text-[#FF6B6B] text-xs font-mono mb-6">
               <Sparkles className="w-3.5 h-3.5" />
-              India-Exclusive Commercial P&amp;C AI Copilot
+              INDIA-EXCLUSIVE COMMERCIAL P&amp;C COPILOT
             </div>
+
             <div className="flex items-center gap-3 mb-4">
-              <div className="p-2.5 bg-indigo-600 rounded-xl">
-                <ShieldCheck className="w-7 h-7 text-white" />
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#E84C3D] to-[#FF5A4E] flex items-center justify-center coral-glow">
+                <ShieldCheck className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold tracking-tight">Omni Risk</h1>
-                <p className="text-xs text-slate-400">Dual-Namespace RAG + Pydantic v2</p>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-xl font-bold font-display tracking-tight text-[#F4F4F5]">
+                    Omni Risk
+                  </h1>
+                  <span className="bg-[#2A1517] text-[#FF6B6B] border border-[#4A2024] text-[10px] font-medium px-2 py-0.5 rounded-full">
+                    BETA
+                  </span>
+                </div>
+                <p className="text-xs text-[#71717A] font-mono mt-0.5">Dual-Namespace RAG + Pydantic v2</p>
               </div>
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed mt-4">
+
+            <p className="text-sm text-[#A1A1AA] leading-relaxed mt-4">
               Pre-underwriting risk triage across IRDAI standardized products (BSUS, BLUS, SFSP, IAR),
               State Fire NOCs, NBC Part 4 occupancies, BIS Seismic Zones, and STFI perils in under 20 seconds.
             </p>
           </div>
 
-          <div className="space-y-3 mt-8 pt-6 border-t border-slate-800 text-xs text-slate-400">
+          <div className="space-y-3 mt-8 pt-6 border-t border-[#232329] text-xs text-[#71717A]">
             <div className="flex items-center justify-between">
               <span>Target Assessment SLA</span>
-              <span className="text-emerald-400 font-semibold">&lt; 10s Synthesis / &lt; 20s E2E</span>
+              <span className="text-[#22C55E] font-mono font-semibold">&lt; 10s Synthesis / &lt; 20s E2E</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Multi-Tenant Scoping</span>
-              <span className="text-slate-200 font-medium">JWT RBAC + Chroma client_id</span>
+              <span className="text-[#F4F4F5] font-mono font-medium">JWT RBAC + Chroma client_id</span>
             </div>
-            <a
-              href={`${API_BASE_URL}/docs`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-indigo-300 hover:text-indigo-200 font-medium pt-1"
-            >
-              Open FastAPI Swagger /docs <ExternalLink className="w-3.5 h-3.5" />
-            </a>
           </div>
         </div>
 
         {/* Right Form Panel */}
-        <div className="p-8 flex flex-col justify-center">
-          <h2 className="text-xl font-bold text-slate-900">Sign in to Workbench</h2>
-          <p className="text-sm text-slate-500 mt-1 mb-6">
+        <div className="p-8 flex flex-col justify-center bg-[#141418]">
+          <h2 className="text-xl font-bold font-display text-[#F4F4F5]">Sign in to Workbench</h2>
+          <p className="text-sm text-[#A1A1AA] mt-1 mb-6">
             Authenticate as an Underwriter or Corporate Rulebook Admin.
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-[11px] font-mono font-semibold text-[#A1A1AA] uppercase tracking-wider mb-1.5">
                 Email Address
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <Mail className="w-4 h-4 text-[#71717A] absolute left-3 top-3" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg focus:border-[#E84C3D] focus:ring-1 focus:ring-[#E84C3D] outline-none transition"
                   placeholder="priya.underwriter@omnirisk.in"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-[11px] font-mono font-semibold text-[#A1A1AA] uppercase tracking-wider mb-1.5">
                 Password
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <Lock className="w-4 h-4 text-[#71717A] absolute left-3 top-3" />
                 <input
                   type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg focus:border-[#E84C3D] focus:ring-1 focus:ring-[#E84C3D] outline-none transition"
                   placeholder="••••••••"
                 />
               </div>
             </div>
 
             {error && (
-              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
                 {error}
               </div>
             )}
@@ -133,7 +136,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition"
+              className="w-full py-2.5 px-4 bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition coral-glow"
             >
               {submitting ? 'Signing in...' : 'Sign In'}
               <ArrowRight className="w-4 h-4" />
@@ -143,8 +146,8 @@ export function LoginPage() {
           {import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true' &&
             import.meta.env.VITE_DEMO_UNDERWRITER_EMAIL &&
             import.meta.env.VITE_DEMO_UNDERWRITER_PASSWORD && (
-              <div className="mt-6 pt-5 border-t border-slate-200">
-                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
+              <div className="mt-6 pt-5 border-t border-[#232329]">
+                <p className="text-[11px] font-mono font-semibold text-[#71717A] uppercase tracking-wider mb-2.5">
                   Quick Demo Access (Development Only)
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -157,10 +160,10 @@ export function LoginPage() {
                         import.meta.env.VITE_DEMO_UNDERWRITER_PASSWORD,
                       )
                     }
-                    className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition"
+                    className="p-2.5 text-left rounded-lg bg-[#16161B] border border-[#2A2A32] hover:border-[#E84C3D]/60 hover:bg-[#1E1E25] transition"
                   >
-                    <div className="text-xs font-semibold text-slate-800">Underwriter</div>
-                    <div className="text-[11px] text-indigo-600 font-medium">UNDERWRITER</div>
+                    <div className="text-xs font-semibold text-[#F4F4F5]">Underwriter</div>
+                    <div className="text-[11px] font-mono text-[#E84C3D] font-medium">UNDERWRITER</div>
                   </button>
                   {import.meta.env.VITE_DEMO_ADMIN_EMAIL && import.meta.env.VITE_DEMO_ADMIN_PASSWORD && (
                     <button
@@ -172,10 +175,10 @@ export function LoginPage() {
                           import.meta.env.VITE_DEMO_ADMIN_PASSWORD,
                         )
                       }
-                      className="p-2.5 text-left rounded-lg border border-slate-200 hover:border-amber-400 hover:bg-amber-50/50 transition"
+                      className="p-2.5 text-left rounded-lg bg-[#16161B] border border-[#2A2A32] hover:border-[#F5A623]/60 hover:bg-[#1E1E25] transition"
                     >
-                      <div className="text-xs font-semibold text-slate-800">Admin</div>
-                      <div className="text-[11px] text-amber-700 font-medium">ADMIN</div>
+                      <div className="text-xs font-semibold text-[#F4F4F5]">Admin</div>
+                      <div className="text-[11px] font-mono text-[#F5A623] font-medium">ADMIN</div>
                     </button>
                   )}
                 </div>
