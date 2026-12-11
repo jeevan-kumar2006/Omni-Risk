@@ -16,6 +16,7 @@ import {
   Gift,
   History,
   Info,
+  LifeBuoy,
   LogOut,
   Moon,
   PanelLeftClose,
@@ -31,6 +32,7 @@ import {
   Sun,
   Trash2,
   Trophy,
+  User as UserIcon,
   Wallet,
   X,
   Zap,
@@ -41,9 +43,14 @@ import { JsonImportModal } from '../components/JsonImportModal';
 import { LiveJsonInspector } from '../components/LiveJsonInspector';
 import { OnboardingWizard } from '../components/OnboardingWizard';
 import { PolicyEvidencePanel } from '../components/PolicyEvidencePanel';
+import { ProjectsOverview } from '../components/ProjectsOverview';
 import { RiskScorecard } from '../components/RiskScorecard';
+import { RiskTriageBoard } from '../components/RiskTriageBoard';
+import { RuleEvaluationPage } from '../components/RuleEvaluationPage';
+import { SupportCenter } from '../components/SupportCenter';
+import { UnderwriterProfilePage } from '../components/UnderwriterProfilePage';
 import { useAuth } from '../context/AuthContext';
-import type { ClientDetail, ClientSummary, IndianRiskBrief } from '../types/omniRisk';
+import type { AnalyticsSummary, ClientDetail, ClientSummary, IndianRiskBrief } from '../types/omniRisk';
 
 const TIER_PILL: Record<string, string> = {
   Low: 'bg-emerald-500/15 text-[#22C55E] border-emerald-500/30',
@@ -53,7 +60,7 @@ const TIER_PILL: Record<string, string> = {
 };
 
 type RiskFilterTier = 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline';
-type MainNavSection = 'triage' | 'portfolio' | 'wallet';
+type MainNavSection = 'projects' | 'triage' | 'portfolio' | 'support' | 'rule_eval' | 'profile' | 'wallet';
 
 function getInitials(name?: string | null): string {
   if (!name) return 'UW';
@@ -69,6 +76,7 @@ export function UnderwriterWorkbench() {
   const [clientDetail, setClientDetail] = useState<ClientDetail | null>(null);
   const [activeTab, setActiveTab] = useState<'scorecard' | 'onboarding' | 'inspector' | 'history'>('scorecard');
   const [navSection, setNavSection] = useState<MainNavSection>('triage');
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [brief, setBrief] = useState<IndianRiskBrief | null>(null);
   const [isWhatIfPreview, setIsWhatIfPreview] = useState(false);
   const [highlightedClauseId, setHighlightedClauseId] = useState<string | null>(null);
@@ -116,8 +124,12 @@ export function UnderwriterWorkbench() {
   }, [assessing]);
 
   const refreshClients = async (selectId?: string) => {
-    const list = await apiClient.listClients();
+    const [list, summary] = await Promise.all([
+      apiClient.listClients(),
+      apiClient.getAnalyticsSummary(7).catch(() => null),
+    ]);
     setClients(list);
+    if (summary) setAnalytics(summary);
     const targetId = selectId || selectedId || (list[0]?.id ?? null);
     if (targetId && list.some((c) => c.id === targetId)) {
       setSelectedId(targetId);
@@ -266,18 +278,40 @@ export function UnderwriterWorkbench() {
   const isFiltering = searchQuery.trim().length > 0 || tierFilter !== 'ALL' || showFiltersBar;
 
   const activeBreadcrumb =
-    navSection === 'portfolio'
-      ? 'Portfolio Overview'
-      : navSection === 'wallet'
-        ? 'Commission Wallet'
-        : clientDetail?.display_name || 'Risk Triage';
+    navSection === 'projects'
+      ? 'Projects'
+      : navSection === 'support'
+        ? 'Support'
+        : navSection === 'rule_eval'
+          ? 'Rule Evaluation'
+          : navSection === 'profile'
+            ? 'Profile'
+            : navSection === 'portfolio'
+              ? 'Portfolio Overview'
+              : navSection === 'wallet'
+                ? 'Commission Wallet'
+                : clientDetail?.display_name || 'Risk Triage';
 
   const headerTitle =
-    navSection === 'portfolio'
-      ? 'Portfolio Overview'
-      : navSection === 'wallet'
-        ? 'Commission Wallet'
-        : clientDetail?.display_name || 'Risk Triage';
+    navSection === 'projects'
+      ? 'Projects'
+      : navSection === 'support'
+        ? 'Support'
+        : navSection === 'rule_eval'
+          ? 'Rule Evaluation'
+          : navSection === 'profile'
+            ? 'Profile'
+            : navSection === 'portfolio'
+              ? 'Portfolio Overview'
+              : navSection === 'wallet'
+                ? 'Commission Wallet'
+                : clientDetail?.display_name || 'Risk Triage';
+
+  const hasDedicatedPageHeader =
+    navSection === 'projects' ||
+    navSection === 'support' ||
+    navSection === 'rule_eval' ||
+    navSection === 'profile';
 
   const isRiskTriageActive = navSection === 'triage' && (activeTab === 'scorecard' || activeTab === 'onboarding');
 
@@ -351,7 +385,7 @@ export function UnderwriterWorkbench() {
         <aside
           className={`${
             sidebarCollapsed ? 'w-16' : 'w-60'
-          } bg-[#111114] border-r border-[#232329] flex flex-col justify-between shrink-0 transition-all duration-200 print:hidden`}
+          } sticky top-14 h-[calc(100vh-3.5rem)] bg-[#111114] border-r border-[#232329] flex flex-col justify-between shrink-0 transition-all duration-200 print:hidden`}
         >
           <div className="p-3 space-y-4 overflow-y-auto">
             {/* Top Section Header */}
@@ -377,6 +411,27 @@ export function UnderwriterWorkbench() {
 
             {/* Primary Navigation Menu */}
             <nav className="space-y-1">
+              {/* Projects Overview (PDF Page 1) */}
+              <button
+                type="button"
+                onClick={() => setNavSection('projects')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  navSection === 'projects'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {navSection === 'projects' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <Folder
+                  className={`w-4 h-4 shrink-0 ${
+                    navSection === 'projects' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
+                  }`}
+                />
+                {!sidebarCollapsed && <span className="text-xs font-medium">Projects</span>}
+              </button>
+
               {/* Clients (Expandable selector) */}
               <div>
                 <button
@@ -577,6 +632,27 @@ export function UnderwriterWorkbench() {
                 {!sidebarCollapsed && <span className="text-xs font-medium">History &amp; Diff</span>}
               </button>
 
+              {/* Support & Escalations (PDF Page 3) */}
+              <button
+                type="button"
+                onClick={() => setNavSection('support')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  navSection === 'support'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {navSection === 'support' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <LifeBuoy
+                  className={`w-4 h-4 shrink-0 ${
+                    navSection === 'support' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
+                  }`}
+                />
+                {!sidebarCollapsed && <span className="text-xs font-medium">Support</span>}
+              </button>
+
               {/* Wallet */}
               <button
                 type="button"
@@ -681,11 +757,19 @@ export function UnderwriterWorkbench() {
                   <div className="mt-1 ml-4 pl-2 border-l border-[#232329] space-y-1">
                     <button
                       type="button"
-                      onClick={() => scrollToScorecardSection('section-rule-evaluations')}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
+                      onClick={() => setNavSection('rule_eval')}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] transition ${
+                        navSection === 'rule_eval'
+                          ? 'bg-[#1B1B21] text-[#F4F4F5] font-medium'
+                          : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                      }`}
                     >
-                      <BarChart3 className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-                      <span className="truncate">Rule Evaluations</span>
+                      <BarChart3
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          navSection === 'rule_eval' ? 'text-[#E84C3D]' : 'text-[#71717A]'
+                        }`}
+                      />
+                      <span className="truncate">Rule Evaluation</span>
                     </button>
                     <button
                       type="button"
@@ -754,6 +838,27 @@ export function UnderwriterWorkbench() {
                   </div>
                 )}
               </div>
+
+              {/* Underwriter Profile & Activity (PDF Page 5) */}
+              <button
+                type="button"
+                onClick={() => setNavSection('profile')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  navSection === 'profile'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {navSection === 'profile' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <UserIcon
+                  className={`w-4 h-4 shrink-0 ${
+                    navSection === 'profile' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
+                  }`}
+                />
+                {!sidebarCollapsed && <span className="text-xs font-medium">Profile</span>}
+              </button>
             </nav>
           </div>
 
@@ -784,7 +889,8 @@ export function UnderwriterWorkbench() {
 
         {/* 3. Main Workspace Content Area */}
         <main className="flex-1 bg-[#0B0B0D] p-6 pb-24 space-y-5 overflow-y-auto min-w-0">
-          {/* 3A. Page Header & Action Bar */}
+          {/* 3A. Page Header & Action Bar (hidden on dedicated Page 1/3/4/5 views which render their own headers) */}
+          {!hasDedicatedPageHeader && (
           <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
             <div className="flex items-center gap-2.5 relative min-w-0">
               <h1 className="text-xl font-display font-bold text-[#F4F4F5] tracking-tight truncate max-w-[420px]">
@@ -905,6 +1011,38 @@ export function UnderwriterWorkbench() {
               </div>
             </div>
           </div>
+          )}
+
+          {/* Dedicated Projects Overview (PDF Page 1) */}
+          {navSection === 'projects' && (
+            <ProjectsOverview
+              clients={clients}
+              analytics={analytics}
+              onOpenWorkspace={() => {
+                setNavSection('triage');
+                setActiveTab('scorecard');
+              }}
+            />
+          )}
+
+          {/* Dedicated Support & Escalation Center (PDF Page 3) */}
+          {navSection === 'support' && (
+            <SupportCenter
+              isAdmin={user?.role === 'ADMIN'}
+              clients={clients}
+              onOpenPolicyEvidence={() => setShowEvidenceDrawer(true)}
+            />
+          )}
+
+          {/* Dedicated Rule Evaluation Analytics Page (PDF Page 4) */}
+          {navSection === 'rule_eval' && (
+            <RuleEvaluationPage clients={clients} initialAnalytics={analytics} />
+          )}
+
+          {/* Dedicated Underwriter Profile & Activity Page (PDF Page 5) */}
+          {navSection === 'profile' && (
+            <UnderwriterProfilePage user={user} initialAnalytics={analytics} />
+          )}
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2 print:hidden">
@@ -1037,6 +1175,27 @@ export function UnderwriterWorkbench() {
           {/* Main Risk Triage Workspace */}
           {navSection === 'triage' && (
             <>
+              {/* Compact High-Density Risk Triage Board (PDF Page 2) */}
+              {clientDetail && (
+                <RiskTriageBoard
+                  clients={clients}
+                  clientDetail={clientDetail}
+                  brief={brief}
+                  isWhatIfPreview={isWhatIfPreview}
+                  assessing={assessing}
+                  elapsedSec={elapsedSec}
+                  tierFilter={tierFilter}
+                  onTierFilterChange={setTierFilter}
+                  onSelectClient={(id) => setSelectedId(id)}
+                  onRunAssessment={() => void handleRunAssessment()}
+                  onOpenImportJson={() => setShowJsonImport(true)}
+                  onOpenNewClient={() => setShowNewModal(true)}
+                  onOpenTab={(nextTab) => setActiveTab(nextTab)}
+                  onToggleEvidence={() => setShowEvidenceSplit((s) => !s)}
+                  onHighlightClause={(cid) => setHighlightedClauseId(cid)}
+                />
+              )}
+
               {/* 3B. Hero Progress / Milestone Track Card */}
               <div className="bg-[#141418] border border-[#26262C] rounded-xl p-5 space-y-4 print:hidden">
                 <div className="flex items-center justify-between gap-4 flex-wrap">

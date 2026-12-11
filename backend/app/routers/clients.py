@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import AssessmentAudit, BindingCondition, Client, ClientStepData, DocumentArtifact, User
 from app.schemas.risk_brief import IndianRiskBrief
+from app.schemas.support import AnalyticsSummaryResponse, BreachRankItem, DailyActivityPoint
 from app.schemas.steps import (
     AssessmentComparisonResponse,
     AssessmentHistoryItem,
@@ -155,6 +156,234 @@ def list_clients(
             )
         )
     return summaries
+
+
+_CLAUSE_LABELS: dict[str, str] = {
+    "CL-1.1": "IRDAI Product Tier Classification",
+    "CL-1.2": "Underinsurance Margin Check",
+    "CL-2.1": "State Fire NOC Compliance",
+    "CL-2.2": "Sprinkler & Hydrant Mandates",
+    "CL-2.3": "CEA Electrical Safety Audit",
+    "CL-3.1": "NBC Part 4 Occupancy Hazard",
+    "CL-3.2": "Hazardous Storage Segregation",
+    "CL-4.1": "Building Structural Integrity",
+    "CL-4.2": "Roof Construction & Age Limit",
+    "CL-4.3": "Floor Area & Fire Compartmentation",
+    "CL-5.1": "Prior Claims Frequency & Loss Ratio",
+    "CL-5.2": "BIS Seismic Zone Exposure",
+    "CL-6.1": "STFI Flood & Inundation Proximity",
+    "CL-7.1": "Mandatory Documentation Completeness",
+}
+
+
+def _to_utc_date(dt: datetime | None):
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).date()
+    return dt.astimezone(timezone.utc).date()
+
+
+@router.get("/analytics/summary", response_model=AnalyticsSummaryResponse)
+def get_analytics_summary(
+    range_days: int = Query(default=7, ge=1, le=90),
+    client_id: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AnalyticsSummaryResponse:
+    client_query = db.query(Client)
+    if current_user.role != "ADMIN":
+        client_query = client_query.filter(Client.underwriter_id == current_user.id)
+    all_clients = client_query.all()
+
+    if client_id:
+        scoped_clients = [c for c in all_clients if c.id == client_id]
+        if not scoped_clients:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
+    else:
+        scoped_clients = all_clients
+
+    all_client_ids = [c.id for c in all_clients]
+    scoped_client_ids = [c.id for c in scoped_clients]
+
+    step_rows = (
+        db.query(ClientStepData).filter(ClientStepData.client_id.in_(all_client_ids)).all()
+        if all_client_ids
+        else []
+    )
+    audit_rows_all = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.client_id.in_(all_client_ids))
+        .order_by(AssessmentAudit.created_at.desc())
+        .all()
+        if all_client_ids
+        else []
+    )
+    audit_rows_scoped = [a for a in audit_rows_all if a.client_id in set(scoped_client_ids)]
+    condition_rows = (
+        db.query(BindingCondition).filter(BindingCondition.client_id.in_(all_client_ids)).all()
+        if all_client_ids
+        else []
+    )
+
+    latest_by_client: dict[str, AssessmentAudit] = {}
+    for a in audit_rows_all:
+        if a.client_id not in latest_by_client:
+            latest_by_client[a.client_id] = a
+
+    total_clients = len(all_clients)
+    assessed_clients = len(latest_by_client)
+    pending_clients = max(0, total_clients - assessed_clients)
+
+    try:
+        active_rules_count = max(19, get_vector_store().global_count())
+    except Exception:
+        active_rules_count = 19
+
+    # Rule Evaluation metrics over scoped assessments
+    runs_audited = len(audit_rows_scoped)
+    pass_count = 0
+    conditional_count = 0
+    breach_count = 0
+    clean_runs = 0
+    bindable_runs = 0
+    breach_counter: dict[str, dict[str, Any]] = {}
+
+    for audit in audit_rows_scoped:
+        brief = audit.brief_json or {}
+        evals = brief.get("rule_evaluations") or []
+        breaches = brief.get("guideline_breaches") or []
+        if len(breaches) == 0:
+            clean_runs += 1
+        if audit.overall_risk_tier in ("Low", "Moderate"):
+            bindable_runs += 1
+
+        if evals:
+            for ev in evals:
+                st = str(ev.get("status", "")).upper()
+                if st == "PASS":
+                    pass_count += 1
+                elif st == "BREACH":
+                    breach_count += 1
+                elif st in ("UNKNOWN", "INSUFFICIENT_EVIDENCE"):
+                    conditional_count += 1
+        else:
+            # Fallback if older audit has no rule_evaluations array
+            b_len = len(breaches)
+            breach_count += b_len
+            pass_count += max(0, 19 - b_len)
+
+        for br in breaches:
+            cid = str(br.get("clause_id", "UNKNOWN")).upper()
+            sev = str(br.get("severity", "Major"))
+            if cid not in breach_counter:
+                breach_counter[cid] = {
+                    "clause_id": cid,
+                    "label": _CLAUSE_LABELS.get(cid, f"Clause {cid} Breach"),
+                    "count": 0,
+                    "severity": sev,
+                }
+            breach_counter[cid]["count"] += 1
+
+    rules_evaluated = pass_count + conditional_count + breach_count
+    denom = max(1, rules_evaluated)
+    outcome_pass_pct = round((pass_count / denom) * 100.0, 1) if rules_evaluated else 0.0
+    outcome_conditional_pct = round((conditional_count / denom) * 100.0, 1) if rules_evaluated else 0.0
+    outcome_breach_pct = round((breach_count / denom) * 100.0, 1) if rules_evaluated else 0.0
+    compliance_score_pct = (
+        round(((pass_count + 0.5 * conditional_count) / denom) * 100.0, 1) if rules_evaluated else 0.0
+    )
+    clean_pass_rate_pct = round((clean_runs / runs_audited) * 100.0, 1) if runs_audited else 0.0
+    bindable_rate_pct = round((bindable_runs / runs_audited) * 100.0, 1) if runs_audited else 0.0
+
+    total_breach_hits = sum(item["count"] for item in breach_counter.values())
+    top_breaches = [
+        BreachRankItem(
+            clause_id=item["clause_id"],
+            label=item["label"],
+            count=item["count"],
+            share_pct=round((item["count"] / max(1, total_breach_hits)) * 100.0, 1),
+            severity=item["severity"],
+        )
+        for item in sorted(breach_counter.values(), key=lambda x: (-x["count"], x["clause_id"]))[:8]
+    ]
+
+    # Profile & Underwriter Activity metrics (always portfolio-wide for the user)
+    today = datetime.now(timezone.utc).date()
+    seven_days_ago = today - timedelta(days=6)
+    assessments_this_week = sum(
+        1 for a in audit_rows_all if (_to_utc_date(a.created_at) or today) >= seven_days_ago
+    )
+    completion_pct = round((assessed_clients / total_clients) * 100.0, 1) if total_clients else 0.0
+    high_risk_or_decline = sum(
+        1 for a in latest_by_client.values() if a.overall_risk_tier in ("High", "Decline")
+    )
+    pending_reviews_count = pending_clients + high_risk_or_decline
+    onboarding_steps_completed = sum(1 for s in step_rows if s.status != "PENDING")
+    onboarding_steps_total = max(total_clients * 4, len(step_rows))
+    conditions_total = len(condition_rows)
+    conditions_verified = sum(1 for c in condition_rows if c.status in ("VERIFIED", "WAIVED"))
+
+    # Daily bar chart series (last `range_days` days)
+    bucket_days = [today - timedelta(days=offset) for offset in range(range_days - 1, -1, -1)]
+    assessments_by_day: dict[Any, int] = {d: 0 for d in bucket_days}
+    updates_by_day: dict[Any, int] = {d: 0 for d in bucket_days}
+
+    for a in audit_rows_all:
+        d = _to_utc_date(a.created_at)
+        if d in assessments_by_day:
+            assessments_by_day[d] += 1
+
+    for s in step_rows:
+        if s.status != "PENDING":
+            d = _to_utc_date(s.updated_at)
+            if d in updates_by_day:
+                updates_by_day[d] += 1
+
+    for cond in condition_rows:
+        if cond.status in ("EVIDENCE_SUBMITTED", "VERIFIED", "WAIVED"):
+            d = _to_utc_date(cond.updated_at)
+            if d in updates_by_day:
+                updates_by_day[d] += 1
+
+    daily_activity = [
+        DailyActivityPoint(
+            date=d.isoformat(),
+            label=d.strftime("%a") if range_days <= 7 else d.strftime("%d %b"),
+            assessments_run=assessments_by_day[d],
+            updates_count=updates_by_day[d],
+        )
+        for d in bucket_days
+    ]
+
+    return AnalyticsSummaryResponse(
+        total_clients=total_clients,
+        pending_clients=pending_clients,
+        assessed_clients=assessed_clients,
+        active_rules_count=active_rules_count,
+        runs_audited=runs_audited,
+        rules_evaluated=rules_evaluated,
+        compliance_score_pct=compliance_score_pct,
+        clean_pass_rate_pct=clean_pass_rate_pct,
+        bindable_rate_pct=bindable_rate_pct,
+        outcome_pass_count=pass_count,
+        outcome_conditional_count=conditional_count,
+        outcome_breach_count=breach_count,
+        outcome_pass_pct=outcome_pass_pct,
+        outcome_conditional_pct=outcome_conditional_pct,
+        outcome_breach_pct=outcome_breach_pct,
+        top_breaches=top_breaches,
+        assessments_this_week=assessments_this_week,
+        completion_pct=completion_pct,
+        pending_reviews_count=pending_reviews_count,
+        total_assessments_count=len(audit_rows_all),
+        onboarding_steps_completed=onboarding_steps_completed,
+        onboarding_steps_total=onboarding_steps_total,
+        conditions_total=conditions_total,
+        conditions_verified=conditions_verified,
+        range_days=range_days,
+        daily_activity=daily_activity,
+    )
 
 
 @router.post("", response_model=ClientDetailResponse, status_code=status.HTTP_201_CREATED)

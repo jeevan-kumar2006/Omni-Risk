@@ -114,11 +114,18 @@ body {
   color: #64748B !important;
 }
 
-[data-theme="light"] .bg-\[\#2A1517\] {
+[data-theme="light"] .bg-\[\#2A1517\],
+[data-theme="light"] .bg-\[\#1F1415\] {
   background-color: #FEF2F2 !important;
 }
 
-[data-theme="light"] .border-\[\#4A2024\] {
+[data-theme="light"] .bg-\[\#0F0F12\] {
+  background-color: #F8FAFC !important;
+}
+
+[data-theme="light"] .border-\[\#4A2024\],
+[data-theme="light"] .border-\[\#4A2224\],
+[data-theme="light"] .border-\[\#3A2422\] {
   border-color: #FECACA !important;
 }
 

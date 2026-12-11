@@ -215,3 +215,73 @@ class BindingCondition(Base):
 
     client: Mapped["Client"] = relationship(back_populates="binding_conditions")
     assessment: Mapped["AssessmentAudit | None"] = relationship(back_populates="binding_conditions")
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    ticket_number: Mapped[int] = mapped_column(Integer, unique=True, index=True, nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    client_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("clients.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    clause_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="Guideline Exception",
+    )  # Guideline Exception | Client Escalation | Document Discrepancy | System Issue
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="OPEN",
+    )  # OPEN | WAITING_ON_USER | CLOSED
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        onupdate=_utcnow,
+        nullable=False,
+    )
+
+    creator: Mapped["User"] = relationship()
+    client: Mapped["Client | None"] = relationship()
+    messages: Mapped[list["SupportTicketMessage"]] = relationship(
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+        order_by="SupportTicketMessage.created_at.asc()",
+    )
+
+
+class SupportTicketMessage(Base):
+    __tablename__ = "support_ticket_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    ticket_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("support_tickets.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    sender_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    sender_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    sender_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    ticket: Mapped["SupportTicket"] = relationship(back_populates="messages")

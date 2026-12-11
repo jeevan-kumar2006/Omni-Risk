@@ -204,3 +204,84 @@ export interface JsonProfileImportResponse {
   client: ClientDetail;
   assessment?: IndianRiskBrief | null;
 }
+
+export type TicketCategory =
+  | 'Guideline Exception'
+  | 'Client Escalation'
+  | 'Document Discrepancy'
+  | 'System Issue';
+
+export type TicketStatus = 'OPEN' | 'WAITING_ON_USER' | 'CLOSED';
+
+export interface SupportTicketMessage {
+  id: string;
+  ticket_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  body: string;
+  created_at: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  ticket_number: number;
+  created_by_user_id: string;
+  created_by_name: string;
+  created_by_email: string;
+  client_id?: string | null;
+  client_name?: string | null;
+  clause_id?: string | null;
+  subject: string;
+  category: TicketCategory;
+  description: string;
+  status: TicketStatus;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  messages: SupportTicketMessage[];
+}
+
+export interface BreachRankItem {
+  clause_id: string;
+  label: string;
+  count: number;
+  share_pct: number;
+  severity: string;
+}
+
+export interface DailyActivityPoint {
+  date: string;
+  label: string;
+  assessments_run: number;
+  updates_count: number;
+}
+
+export interface AnalyticsSummary {
+  total_clients: number;
+  pending_clients: number;
+  assessed_clients: number;
+  active_rules_count: number;
+  runs_audited: number;
+  rules_evaluated: number;
+  compliance_score_pct: number;
+  clean_pass_rate_pct: number;
+  bindable_rate_pct: number;
+  outcome_pass_count: number;
+  outcome_conditional_count: number;
+  outcome_breach_count: number;
+  outcome_pass_pct: number;
+  outcome_conditional_pct: number;
+  outcome_breach_pct: number;
+  top_breaches: BreachRankItem[];
+  assessments_this_week: number;
+  completion_pct: number;
+  pending_reviews_count: number;
+  total_assessments_count: number;
+  onboarding_steps_completed: number;
+  onboarding_steps_total: number;
+  conditions_total: number;
+  conditions_verified: number;
+  range_days: number;
+  daily_activity: DailyActivityPoint[];
+}

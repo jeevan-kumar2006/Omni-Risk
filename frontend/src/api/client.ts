@@ -1,4 +1,5 @@
 import type {
+  AnalyticsSummary,
   AssessmentComparison,
   AssessmentHistoryItem,
   BindingCondition,
@@ -11,6 +12,9 @@ import type {
   PolicyVersionItem,
   RoleType,
   StepStateResponse,
+  SupportTicket,
+  TicketCategory,
+  TicketStatus,
   TokenResponse,
   User,
 } from '../types/omniRisk';
@@ -223,4 +227,38 @@ export const apiClient = {
       '/api/admin/reconcile-vectors',
       { method: 'POST' }
     ),
+
+  // Analytics Summary (Projects, Rule Evaluation & Profile)
+  getAnalyticsSummary: (rangeDays = 7, clientId?: string | null) => {
+    const params = new URLSearchParams({ range_days: String(rangeDays) });
+    if (clientId) params.set('client_id', clientId);
+    return request<AnalyticsSummary>(`/api/clients/analytics/summary?${params.toString()}`);
+  },
+
+  // Support & Escalation Tickets
+  listSupportTickets: (statusFilter?: TicketStatus) => {
+    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return request<SupportTicket[]>(`/api/support/tickets${query}`);
+  },
+  createSupportTicket: (payload: {
+    subject: string;
+    category: TicketCategory;
+    client_id?: string | null;
+    clause_id?: string | null;
+    description: string;
+  }) =>
+    request<SupportTicket>('/api/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  replySupportTicket: (ticketId: string, body: string) =>
+    request<SupportTicket>(`/api/support/tickets/${ticketId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ body }),
+    }),
+  updateSupportTicketStatus: (ticketId: string, status: TicketStatus) =>
+    request<SupportTicket>(`/api/support/tickets/${ticketId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
 };

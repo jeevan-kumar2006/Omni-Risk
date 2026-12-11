@@ -3,6 +3,7 @@ import {
   BookOpen,
   Edit3,
   GitBranch,
+  LifeBuoy,
   LogOut,
   Moon,
   PanelLeftClose,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
+import { SupportCenter } from '../components/SupportCenter';
 import { useAuth } from '../context/AuthContext';
 import type { GuidelineClause, PolicyVersionItem, RoleType, User } from '../types/omniRisk';
 
@@ -43,7 +45,7 @@ function getInitials(name?: string | null): string {
 
 export function AdminPortal() {
   const { user, logout } = useAuth();
-  const [tab, setTab] = useState<'guidelines' | 'versions' | 'users'>('guidelines');
+  const [tab, setTab] = useState<'guidelines' | 'versions' | 'users' | 'support'>('guidelines');
   const [clauses, setClauses] = useState<GuidelineClause[]>([]);
   const [versions, setVersions] = useState<PolicyVersionItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -245,7 +247,13 @@ export function AdminPortal() {
   );
 
   const tabBreadcrumb =
-    tab === 'guidelines' ? 'Rulebook Governance' : tab === 'versions' ? 'Policy Versions' : 'Users & Audits';
+    tab === 'guidelines'
+      ? 'Rulebook Governance'
+      : tab === 'versions'
+        ? 'Policy Versions'
+        : tab === 'support'
+          ? 'Support Tickets'
+          : 'Users & Audits';
 
   return (
     <div
@@ -303,7 +311,7 @@ export function AdminPortal() {
         <aside
           className={`${
             sidebarCollapsed ? 'w-16' : 'w-60'
-          } bg-[#111114] border-r border-[#232329] flex flex-col justify-between shrink-0 transition-all duration-200`}
+          } sticky top-14 h-[calc(100vh-3.5rem)] bg-[#111114] border-r border-[#232329] flex flex-col justify-between shrink-0 transition-all duration-200`}
         >
           <div className="p-3 space-y-4">
             <div className="flex items-center justify-between px-1.5 pt-0.5">
@@ -381,6 +389,27 @@ export function AdminPortal() {
                   <div>
                     <div className="text-xs font-semibold">Users &amp; Audits</div>
                     <div className="text-[10px] font-mono text-[#71717A]">{users.length} accounts</div>
+                  </div>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('support')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  tab === 'support'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {tab === 'support' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <LifeBuoy className={`w-4 h-4 shrink-0 ${tab === 'support' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'}`} />
+                {!sidebarCollapsed && (
+                  <div>
+                    <div className="text-xs font-semibold">Support Tickets</div>
+                    <div className="text-[10px] font-mono text-[#71717A]">Escalation queue</div>
                   </div>
                 )}
               </button>
@@ -626,6 +655,10 @@ export function AdminPortal() {
                 ))
               )}
             </div>
+          )}
+
+          {tab === 'support' && (
+            <SupportCenter isAdmin={true} />
           )}
 
           {tab === 'users' && (
