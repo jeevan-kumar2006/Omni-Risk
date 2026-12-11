@@ -9,13 +9,18 @@ import type {
   GuidelineClause,
   IndianRiskBrief,
   JsonProfileImportResponse,
+  MySubmissionsResponse,
   PolicyVersionItem,
+  PortfolioBreachItem,
+  PortfolioConditionItem,
   RoleType,
   StepStateResponse,
+  SubmissionDecision,
   SupportTicket,
   TicketCategory,
   TicketStatus,
   TokenResponse,
+  UnderwriterSubmission,
   User,
 } from '../types/omniRisk';
 
@@ -99,6 +104,11 @@ export const apiClient = {
     request<TokenResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+  updateAvatar: (avatar_url: string | null) =>
+    request<User>('/api/auth/me/avatar', {
+      method: 'PATCH',
+      body: JSON.stringify({ avatar_url }),
     }),
   me: () => request<User>('/api/auth/me'),
 
@@ -261,4 +271,58 @@ export const apiClient = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+
+  // Underwriter Submission Workflow, Audit Pages, Guidelines & PDF Export
+  submitClientDecision: (
+    clientId: string,
+    payload: { decision: SubmissionDecision; remarks: string }
+  ) =>
+    request<UnderwriterSubmission>(`/api/clients/${clientId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMySubmissions: () => request<MySubmissionsResponse>('/api/clients/submissions/me'),
+  listAdminSubmissions: () => request<UnderwriterSubmission[]>('/api/admin/submissions'),
+  reviewAdminSubmission: (
+    submissionId: string,
+    payload: { status: 'ADMIN_APPROVED' | 'ADMIN_RETURNED'; admin_notes: string }
+  ) =>
+    request<UnderwriterSubmission>(`/api/admin/submissions/${submissionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  listUnderwriterGuidelines: () => request<GuidelineClause[]>('/api/clients/guidelines'),
+  listPortfolioBreaches: (clientId?: string | null) => {
+    const query = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+    return request<PortfolioBreachItem[]>(`/api/clients/audit/breaches${query}`);
+  },
+  listPortfolioConditions: (clientId?: string | null) => {
+    const query = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+    return request<PortfolioConditionItem[]>(`/api/clients/audit/conditions${query}`);
+  },
+  exportClientPdf: async (clientId: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const headers = new Headers();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const res = await fetch(`${API_BASE_URL}/api/clients/${clientId}/export-pdf`, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) {
+      if (res.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      let msg = `Failed to export PDF (HTTP ${res.status})`;
+      try {
+        const body = await res.json();
+        if (typeof body.detail === 'string') msg = body.detail;
+      } catch {
+        // ignore non-json error
+      }
+      throw new Error(msg);
+    }
+    return res.blob();
+  },
 };

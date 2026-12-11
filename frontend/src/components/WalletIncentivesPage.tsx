@@ -42,7 +42,7 @@ const ARCHIVED_CYCLES = [
   },
 ];
 
-export function WalletIncentivesPage() {
+export function WalletIncentivesPage({ submittedCount = 0 }: { submittedCount?: number }) {
   const [selectedCycleId, setSelectedCycleId] = useState<string>('2026-12');
   const activeCycle =
     BILLING_CYCLES.find((c) => c.id === selectedCycleId) ?? BILLING_CYCLES[0];
@@ -127,8 +127,10 @@ export function WalletIncentivesPage() {
             </span>
             <FileCheck2 className="w-3.5 h-3.5 text-[#3B82F6]" />
           </div>
-          <div className="text-3xl font-display font-bold text-[#F4F4F5] tabular-nums">0</div>
-          <div className="text-xs text-[#71717A]">4-step completed files</div>
+          <div className="text-3xl font-display font-bold text-[#F4F4F5] tabular-nums">
+            {submittedCount}
+          </div>
+          <div className="text-xs text-[#71717A]">4-step submitted &amp; assessed files</div>
         </div>
 
         <div className="bg-[#141418] border border-[#232329] rounded-xl p-5 flex flex-col justify-between gap-2">

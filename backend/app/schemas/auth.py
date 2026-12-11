@@ -50,11 +50,28 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     role: RoleType
+    avatar_url: str | None = None
     created_at: datetime
     client_count: int = 0
     assessment_count: int = 0
 
     model_config = {"from_attributes": True}
+
+
+class AvatarUpdateRequest(BaseModel):
+    avatar_url: str | None = Field(default=None, max_length=2_800_000)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _validate_avatar_data_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not trimmed:
+            return None
+        if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$", trimmed, re.IGNORECASE):
+            raise ValueError("Avatar must be a valid base64 PNG, JPG, or WebP image data URL (max 2 MB).")
+        return trimmed
 
 
 class TokenResponse(BaseModel):

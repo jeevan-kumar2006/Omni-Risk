@@ -13,7 +13,7 @@ from app.auth.security import create_access_token, get_current_user, verify_pass
 from app.config import get_settings
 from app.database import get_db
 from app.models import AssessmentAudit, Client, User
-from app.schemas.auth import LoginRequest, TokenResponse, UserResponse
+from app.schemas.auth import AvatarUpdateRequest, LoginRequest, TokenResponse, UserResponse
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -66,6 +66,7 @@ def _to_user_response(db: Session, user: User) -> UserResponse:
         email=user.email,
         full_name=user.full_name,
         role=user.role,  # type: ignore[arg-type]
+        avatar_url=user.avatar_url,
         created_at=user.created_at,
         client_count=client_count,
         assessment_count=assessment_count,
@@ -101,4 +102,16 @@ def read_current_user(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserResponse:
+    return _to_user_response(db, current_user)
+
+
+@router.patch("/me/avatar", response_model=UserResponse)
+def update_my_avatar(
+    payload: AvatarUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    current_user.avatar_url = payload.avatar_url
+    db.commit()
+    db.refresh(current_user)
     return _to_user_response(db, current_user)

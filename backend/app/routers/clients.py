@@ -13,8 +13,15 @@ from sqlalchemy.orm import Session
 from app.auth.security import get_current_user, get_owned_client
 from app.config import get_settings
 from app.database import get_db
-from app.models import AssessmentAudit, BindingCondition, Client, ClientStepData, DocumentArtifact, User
+from app.models import AssessmentAudit, BindingCondition, Client, ClientStepData, DocumentArtifact, UnderwriterSubmission, User
 from app.schemas.risk_brief import IndianRiskBrief
+from app.schemas.submissions import (
+    MySubmissionsResponse,
+    PortfolioBreachItem,
+    PortfolioConditionItem,
+    SubmissionCreateRequest,
+    UnderwriterSubmissionOut,
+)
 from app.schemas.support import AnalyticsSummaryResponse, BreachRankItem, DailyActivityPoint
 from app.schemas.steps import (
     AssessmentComparisonResponse,
@@ -42,8 +49,9 @@ from app.services.pdf_parser import (
     sanitize_filename,
     validate_step_patch,
 )
+from app.services.pdf_exporter import generate_underwriting_report_pdf
 from app.services.risk_engine import run_client_risk_assessment, run_what_if_assessment
-from app.services.vector_store import get_vector_store
+from app.services.vector_store import get_vector_store, parse_manual_markdown
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/clients", tags=["Clients & Risk Assessment"])
@@ -384,6 +392,180 @@ def get_analytics_summary(
         range_days=range_days,
         daily_activity=daily_activity,
     )
+
+
+def _serialize_submission(
+    sub: UnderwriterSubmission,
+    client_name: str,
+    uw_name: str,
+    uw_email: str,
+    audit: AssessmentAudit | None,
+) -> UnderwriterSubmissionOut:
+    return UnderwriterSubmissionOut(
+        id=sub.id,
+        client_id=sub.client_id,
+        client_name=client_name,
+        underwriter_id=sub.underwriter_id,
+        underwriter_name=uw_name,
+        underwriter_email=uw_email,
+        assessment_id=sub.assessment_id,
+        overall_risk_tier=audit.overall_risk_tier if audit else None,
+        recommended_irdai_product=audit.recommended_irdai_product if audit else None,
+        decision=sub.decision,  # type: ignore[arg-type]
+        remarks=sub.remarks,
+        status=sub.status,  # type: ignore[arg-type]
+        submitted_at=sub.submitted_at,
+        reviewed_by=sub.reviewed_by,
+        reviewed_at=sub.reviewed_at,
+        admin_notes=sub.admin_notes,
+    )
+
+
+@router.get("/submissions/me", response_model=MySubmissionsResponse)
+def get_my_submissions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MySubmissionsResponse:
+    rows = (
+        db.query(UnderwriterSubmission)
+        .filter(UnderwriterSubmission.underwriter_id == current_user.id)
+        .order_by(UnderwriterSubmission.submitted_at.desc())
+        .all()
+    )
+    client_map = {
+        c.id: c.display_name
+        for c in db.query(Client).filter(Client.id.in_([r.client_id for r in rows])).all()
+    } if rows else {}
+    audit_ids = [r.assessment_id for r in rows if r.assessment_id]
+    audit_map = {
+        a.id: a
+        for a in db.query(AssessmentAudit).filter(AssessmentAudit.id.in_(audit_ids)).all()
+    } if audit_ids else {}
+
+    serialized = [
+        _serialize_submission(
+            r,
+            client_name=client_map.get(r.client_id, "Client"),
+            uw_name=current_user.full_name,
+            uw_email=current_user.email,
+            audit=audit_map.get(r.assessment_id) if r.assessment_id else None,
+        )
+        for r in rows
+    ]
+    return MySubmissionsResponse(submitted_count=len(serialized), submissions=serialized)
+
+
+@router.get("/guidelines")
+def list_underwriter_guidelines(
+    _current_user: User = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Read-only endpoint exposing all Indian P&C Underwriting Manual clauses to Underwriters."""
+    vs = get_vector_store()
+    clauses = vs.list_guidelines()
+    if clauses:
+        return clauses
+    settings = get_settings()
+    if settings.manual_path.exists():
+        return parse_manual_markdown(
+            settings.manual_path.read_text(encoding="utf-8"),
+            source_document=settings.manual_path.name,
+        )
+    return []
+
+
+@router.get("/audit/breaches", response_model=list[PortfolioBreachItem])
+def list_portfolio_breaches(
+    client_id: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[PortfolioBreachItem]:
+    client_q = db.query(Client)
+    if current_user.role != "ADMIN":
+        client_q = client_q.filter(Client.underwriter_id == current_user.id)
+    if client_id:
+        client_q = client_q.filter(Client.id == client_id)
+    clients = client_q.all()
+    if not clients:
+        return []
+
+    client_map = {c.id: c.display_name for c in clients}
+    audits = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.client_id.in_(list(client_map.keys())))
+        .order_by(AssessmentAudit.created_at.desc())
+        .all()
+    )
+    latest_by_client: dict[str, AssessmentAudit] = {}
+    for a in audits:
+        if a.client_id not in latest_by_client:
+            latest_by_client[a.client_id] = a
+
+    items: list[PortfolioBreachItem] = []
+    for cid, audit in latest_by_client.items():
+        brief = audit.brief_json or {}
+        ev_map = {
+            str(ev.get("clause_id", "")).upper(): str(ev.get("excerpt", ""))
+            for ev in (brief.get("retrieved_evidence") or [])
+        }
+        for br in (brief.get("guideline_breaches") or []):
+            clause_id = str(br.get("clause_id", ""))
+            items.append(
+                PortfolioBreachItem(
+                    client_id=cid,
+                    client_name=client_map.get(cid, "Client"),
+                    risk_tier=audit.overall_risk_tier,
+                    irdai_product=audit.recommended_irdai_product,
+                    clause_id=clause_id,
+                    severity=str(br.get("severity", "Major")),
+                    policy_limit=str(br.get("policy_limit", "")),
+                    client_actual_value=str(br.get("client_actual_value", "")),
+                    source_document=str(br.get("source_document", "")),
+                    evidence_excerpt=br.get("evidence_excerpt") or ev_map.get(clause_id.upper()),
+                    policy_version=audit.policy_version,
+                )
+            )
+    return items
+
+
+@router.get("/audit/conditions", response_model=list[PortfolioConditionItem])
+def list_portfolio_conditions(
+    client_id: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[PortfolioConditionItem]:
+    client_q = db.query(Client)
+    if current_user.role != "ADMIN":
+        client_q = client_q.filter(Client.underwriter_id == current_user.id)
+    if client_id:
+        client_q = client_q.filter(Client.id == client_id)
+    clients = client_q.all()
+    if not clients:
+        return []
+
+    client_map = {c.id: c.display_name for c in clients}
+    rows = (
+        db.query(BindingCondition)
+        .filter(BindingCondition.client_id.in_(list(client_map.keys())))
+        .order_by(BindingCondition.created_at.desc())
+        .all()
+    )
+    return [
+        PortfolioConditionItem(
+            id=r.id,
+            client_id=r.client_id,
+            client_name=client_map.get(r.client_id, "Client"),
+            assessment_id=r.assessment_id,
+            clause_id=r.clause_id,
+            condition_text=r.condition_text,
+            status=r.status,  # type: ignore[arg-type]
+            evidence_note=r.evidence_note,
+            waiver_reason=r.waiver_reason,
+            updated_by=r.updated_by,
+            created_at=r.created_at,
+            updated_at=r.updated_at,
+        )
+        for r in rows
+    ]
 
 
 @router.post("", response_model=ClientDetailResponse, status_code=status.HTTP_201_CREATED)
@@ -993,4 +1175,104 @@ def update_binding_condition(
         updated_by=row.updated_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
+    )
+
+
+@router.post("/{client_id}/submit", response_model=UnderwriterSubmissionOut, status_code=status.HTTP_201_CREATED)
+def submit_client_decision(
+    payload: SubmissionCreateRequest,
+    current_user: User = Depends(get_current_user),
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> UnderwriterSubmissionOut:
+    """Submit a reviewed client file (4 steps completed/skipped + assessed) to Admin queue."""
+    step_rows = db.query(ClientStepData).filter(ClientStepData.client_id == client.id).all()
+    completed_steps = {r.step_number for r in step_rows if r.status != "PENDING"}
+    if len(completed_steps) < 4:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="All 4 onboarding steps must be uploaded, saved, or explicitly skipped before submitting to Admin.",
+        )
+
+    latest_audit = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.client_id == client.id)
+        .order_by(AssessmentAudit.created_at.desc())
+        .first()
+    )
+    if latest_audit is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run at least one Risk Assessment before submitting this client to Admin.",
+        )
+
+    sub = UnderwriterSubmission(
+        client_id=client.id,
+        underwriter_id=current_user.id,
+        assessment_id=latest_audit.id,
+        decision=payload.decision,
+        remarks=payload.remarks.strip(),
+        status="SUBMITTED",
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+
+    return _serialize_submission(
+        sub,
+        client_name=client.display_name,
+        uw_name=current_user.full_name,
+        uw_email=current_user.email,
+        audit=latest_audit,
+    )
+
+
+@router.get("/{client_id}/export-pdf")
+def export_client_pdf_report(
+    client: Client = Depends(get_owned_client),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Generate a computer-generated reference underwriting PDF report with disclaimer."""
+    latest_audit = (
+        db.query(AssessmentAudit)
+        .filter(AssessmentAudit.client_id == client.id)
+        .order_by(AssessmentAudit.created_at.desc())
+        .first()
+    )
+    if latest_audit is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run a Risk Assessment before exporting a PDF underwriting report.",
+        )
+
+    step1_row = (
+        db.query(ClientStepData)
+        .filter(ClientStepData.client_id == client.id, ClientStepData.step_number == 1)
+        .first()
+    )
+    cond_rows = (
+        db.query(BindingCondition)
+        .filter(BindingCondition.client_id == client.id)
+        .order_by(BindingCondition.created_at.asc())
+        .all()
+    )
+    pdf_bytes = generate_underwriting_report_pdf(
+        client_name=client.display_name,
+        client_id=client.id,
+        step1=step1_row.extracted_json if step1_row else None,
+        brief=latest_audit.brief_json or {},
+        conditions=[
+            {
+                "clause_id": c.clause_id,
+                "condition_text": c.condition_text,
+                "status": c.status,
+            }
+            for c in cond_rows
+        ],
+    )
+    safe_slug = sanitize_filename(client.slug or client.display_name or client.id)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}_underwriting_report.pdf"'},
     )

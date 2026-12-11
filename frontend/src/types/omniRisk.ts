@@ -7,6 +7,7 @@ export interface User {
   email: string;
   full_name: string;
   role: RoleType;
+  avatar_url?: string | null;
   created_at: string;
   client_count: number;
   assessment_count: number;
@@ -284,4 +285,65 @@ export interface AnalyticsSummary {
   conditions_verified: number;
   range_days: number;
   daily_activity: DailyActivityPoint[];
+}
+
+export type SubmissionDecision =
+  | 'RECOMMEND_APPROVE'
+  | 'CONDITIONAL_APPROVAL'
+  | 'FLAG_FOR_ADMIN'
+  | 'RECOMMEND_DECLINE';
+
+export type SubmissionStatus = 'SUBMITTED' | 'ADMIN_APPROVED' | 'ADMIN_RETURNED';
+
+export interface UnderwriterSubmission {
+  id: string;
+  client_id: string;
+  client_name: string;
+  underwriter_id: string;
+  underwriter_name: string;
+  underwriter_email: string;
+  assessment_id?: string | null;
+  overall_risk_tier?: string | null;
+  recommended_irdai_product?: string | null;
+  decision: SubmissionDecision;
+  remarks: string;
+  status: SubmissionStatus;
+  submitted_at: string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  admin_notes?: string | null;
+}
+
+export interface MySubmissionsResponse {
+  submitted_count: number;
+  submissions: UnderwriterSubmission[];
+}
+
+export interface PortfolioBreachItem {
+  client_id: string;
+  client_name: string;
+  risk_tier: string;
+  irdai_product: string;
+  clause_id: string;
+  severity: string;
+  policy_limit: string;
+  client_actual_value: string;
+  source_document: string;
+  evidence_excerpt?: string | null;
+  policy_version?: string | null;
+}
+
+export interface PortfolioConditionItem {
+  id: string;
+  client_id: string;
+  client_name: string;
+  assessment_id?: string | null;
+  clause_id?: string | null;
+  condition_text: string;
+  status: BindingConditionStatus;
+  evidence_note?: string | null;
+  waiver_reason?: string | null;
+  updated_by?: string | null;
+  created_at: string;
+  updated_at: string;
 }

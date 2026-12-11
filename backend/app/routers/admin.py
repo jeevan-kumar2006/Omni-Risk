@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -12,9 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password, require_admin
 from app.database import get_db
-from app.models import AssessmentAudit, Client, ClientStepData, PolicyVersion, User
+from app.models import AssessmentAudit, Client, ClientStepData, PolicyVersion, UnderwriterSubmission, User
 from app.schemas.auth import UserCreate, UserResponse
 from app.schemas.steps import PolicyVersionOut, VectorReconcileResponse
+from app.schemas.submissions import SubmissionReviewRequest, UnderwriterSubmissionOut
 from app.services.pdf_parser import extract_pdf_text
 from app.services.underwriting.rule_registry import get_active_policy_config, reset_policy_config, update_policy_parameters
 from app.services.vector_store import get_vector_store, parse_manual_markdown, parse_manual_pdf
@@ -324,4 +325,95 @@ def reconcile_client_vectors(
         reconciled_steps=reconciled,
         failed_steps=failed,
         errors=errors,
+    )
+
+
+def _serialize_admin_submission(
+    sub: UnderwriterSubmission,
+    client_name: str,
+    uw: User | None,
+    audit: AssessmentAudit | None,
+) -> UnderwriterSubmissionOut:
+    return UnderwriterSubmissionOut(
+        id=sub.id,
+        client_id=sub.client_id,
+        client_name=client_name,
+        underwriter_id=sub.underwriter_id,
+        underwriter_name=uw.full_name if uw else "Underwriter",
+        underwriter_email=uw.email if uw else "",
+        assessment_id=sub.assessment_id,
+        overall_risk_tier=audit.overall_risk_tier if audit else None,
+        recommended_irdai_product=audit.recommended_irdai_product if audit else None,
+        decision=sub.decision,  # type: ignore[arg-type]
+        remarks=sub.remarks,
+        status=sub.status,  # type: ignore[arg-type]
+        submitted_at=sub.submitted_at,
+        reviewed_by=sub.reviewed_by,
+        reviewed_at=sub.reviewed_at,
+        admin_notes=sub.admin_notes,
+    )
+
+
+@router.get("/submissions", response_model=list[UnderwriterSubmissionOut])
+def list_admin_submissions(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[UnderwriterSubmissionOut]:
+    rows = db.query(UnderwriterSubmission).order_by(UnderwriterSubmission.submitted_at.desc()).all()
+    if not rows:
+        return []
+    client_map = {
+        c.id: c.display_name
+        for c in db.query(Client).filter(Client.id.in_([r.client_id for r in rows])).all()
+    }
+    user_map = {
+        u.id: u
+        for u in db.query(User).filter(User.id.in_([r.underwriter_id for r in rows])).all()
+    }
+    audit_ids = [r.assessment_id for r in rows if r.assessment_id]
+    audit_map = {
+        a.id: a
+        for a in db.query(AssessmentAudit).filter(AssessmentAudit.id.in_(audit_ids)).all()
+    } if audit_ids else {}
+
+    return [
+        _serialize_admin_submission(
+            r,
+            client_name=client_map.get(r.client_id, "Client"),
+            uw=user_map.get(r.underwriter_id),
+            audit=audit_map.get(r.assessment_id) if r.assessment_id else None,
+        )
+        for r in rows
+    ]
+
+
+@router.patch("/submissions/{submission_id}", response_model=UnderwriterSubmissionOut)
+def review_admin_submission(
+    submission_id: str,
+    payload: SubmissionReviewRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> UnderwriterSubmissionOut:
+    sub = db.query(UnderwriterSubmission).filter(UnderwriterSubmission.id == submission_id).first()
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+    sub.status = payload.status
+    sub.admin_notes = payload.admin_notes.strip() or None
+    sub.reviewed_by = admin.email
+    sub.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(sub)
+
+    client = db.query(Client).filter(Client.id == sub.client_id).first()
+    uw = db.query(User).filter(User.id == sub.underwriter_id).first()
+    audit = (
+        db.query(AssessmentAudit).filter(AssessmentAudit.id == sub.assessment_id).first()
+        if sub.assessment_id
+        else None
+    )
+    return _serialize_admin_submission(
+        sub,
+        client_name=client.display_name if client else "Client",
+        uw=uw,
+        audit=audit,
     )

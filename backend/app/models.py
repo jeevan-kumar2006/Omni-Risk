@@ -24,6 +24,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="UNDERWRITER")  # ADMIN | UNDERWRITER
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     clients: Mapped[list["Client"]] = relationship(
@@ -285,3 +286,47 @@ class SupportTicketMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     ticket: Mapped["SupportTicket"] = relationship(back_populates="messages")
+
+
+class UnderwriterSubmission(Base):
+    __tablename__ = "underwriter_submissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    client_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clients.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    underwriter_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    assessment_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("assessment_audits.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    decision: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="RECOMMEND_APPROVE",
+    )  # RECOMMEND_APPROVE | CONDITIONAL_APPROVAL | FLAG_FOR_ADMIN | RECOMMEND_DECLINE
+    remarks: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(
+        String(32),
+        index=True,
+        nullable=False,
+        default="SUBMITTED",
+    )  # SUBMITTED | ADMIN_APPROVED | ADMIN_RETURNED
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    client: Mapped["Client"] = relationship()
+    underwriter: Mapped["User"] = relationship()
+    assessment: Mapped["AssessmentAudit | None"] = relationship()

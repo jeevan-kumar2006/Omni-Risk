@@ -3,17 +3,18 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileJson,
   FileText,
-  History,
   Play,
-  Plus,
   RefreshCw,
   RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type {
@@ -41,10 +42,9 @@ interface RiskTriageBoardProps {
   elapsedSec: number;
   tierFilter: 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline';
   onTierFilterChange: (tier: 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline') => void;
-  onSelectClient: (clientId: string) => void;
   onRunAssessment: () => void;
   onOpenImportJson: () => void;
-  onOpenNewClient: () => void;
+  onOpenSubmitModal: () => void;
   onOpenTab: (tab: 'scorecard' | 'onboarding' | 'inspector' | 'history') => void;
   onToggleEvidence: () => void;
   onHighlightClause: (clauseId: string) => void;
@@ -71,10 +71,9 @@ export function RiskTriageBoard({
   elapsedSec,
   tierFilter,
   onTierFilterChange,
-  onSelectClient,
   onRunAssessment,
   onOpenImportJson,
-  onOpenNewClient,
+  onOpenSubmitModal,
   onOpenTab,
   onToggleEvidence,
   onHighlightClause,
@@ -83,6 +82,8 @@ export function RiskTriageBoard({
   const [conditions, setConditions] = useState<BindingCondition[]>([]);
   const [updatingCondId, setUpdatingCondId] = useState<string | null>(null);
   const [condError, setCondError] = useState<string | null>(null);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const sortedClients = useMemo(
     () => sortClientsByApprovalPriority(clients),
@@ -108,6 +109,7 @@ export function RiskTriageBoard({
 
   useEffect(() => {
     setSelectedRuleIdx(0);
+    setShowExportMenu(false);
   }, [clientDetail.id, brief?.assessment_id]);
 
   useEffect(() => {
@@ -142,19 +144,16 @@ export function RiskTriageBoard({
     let pass = 0;
     let warn = 0;
     let breach = 0;
-    let na = 0;
     for (const ev of evaluations) {
       if (ev.status === 'PASS') pass += 1;
       else if (ev.status === 'BREACH') breach += 1;
-      else if (ev.status === 'NOT_APPLICABLE') na += 1;
-      else warn += 1;
+      else if (ev.status !== 'NOT_APPLICABLE') warn += 1;
     }
     const activeTotal = Math.max(1, pass + warn + breach);
     return {
       pass,
       warn,
       breach,
-      na,
       passPct: (pass / activeTotal) * 100,
       warnPct: (warn / activeTotal) * 100,
       breachPct: (breach / activeTotal) * 100,
@@ -167,6 +166,7 @@ export function RiskTriageBoard({
   const skippedStepsCount = Object.values(clientDetail.steps).filter(
     (s) => s.status === 'SKIPPED'
   ).length;
+  const canSubmitToAdmin = completedStepsCount >= 4 && Boolean(brief);
 
   const statusInfo = brief
     ? { label: 'Assessed', dot: 'bg-[#22C55E]', text: 'text-[#22C55E]' }
@@ -207,6 +207,7 @@ export function RiskTriageBoard({
 
   const handleExportBriefJson = () => {
     if (!brief) return;
+    setShowExportMenu(false);
     const blob = new Blob([JSON.stringify(brief, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -216,15 +217,35 @@ export function RiskTriageBoard({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportBriefPdf = async () => {
+    if (!brief) return;
+    setExportingPdf(true);
+    setShowExportMenu(false);
+    setCondError(null);
+    try {
+      const blob = await apiClient.exportClientPdf(clientDetail.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${clientDetail.slug || clientDetail.id}-underwriting-report.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setCondError(err instanceof Error ? err.message : 'Failed to export PDF report');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="bg-[#111114] border border-[#232329] rounded-2xl overflow-hidden shadow-xl">
-      {/* 1. Top Compact Header Bar (Matches PDF Page 2 Top Row) */}
+      {/* 1. Top Compact Header Bar (Cleaned: Import JSON, Policy icon, Run Assessment, Submit to Admin) */}
       <div className="px-4 py-3 border-b border-[#232329] flex flex-wrap items-center justify-between gap-3 bg-[#121216]">
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <span className="text-xs font-mono font-bold text-[#F4F4F5] shrink-0">
             #{clientIndex} · {gstin || clientDetail.id.slice(0, 12)}
           </span>
-          <span className="text-sm font-display font-semibold text-[#F4F4F5] truncate max-w-[240px]">
+          <span className="text-sm font-display font-semibold text-[#F4F4F5] truncate max-w-[260px]">
             {clientDetail.display_name}
           </span>
           <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${statusInfo.text}`}>
@@ -243,7 +264,7 @@ export function RiskTriageBoard({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={onOpenImportJson}
@@ -252,30 +273,7 @@ export function RiskTriageBoard({
             <FileJson className="w-3.5 h-3.5 text-[#A1A1AA]" />
             Import JSON
           </button>
-          <button
-            type="button"
-            onClick={onOpenNewClient}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs text-[#D4D4D8] transition"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            New Client
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenTab('inspector')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs text-[#D4D4D8] transition"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            What-If
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenTab('history')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs text-[#D4D4D8] transition"
-          >
-            <History className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            History
-          </button>
+
           <button
             type="button"
             onClick={onToggleEvidence}
@@ -304,47 +302,45 @@ export function RiskTriageBoard({
               </>
             )}
           </button>
+
+          {/* Submit Decision to Admin CTA */}
+          <button
+            type="button"
+            onClick={onOpenSubmitModal}
+            disabled={!canSubmitToAdmin}
+            title={
+              canSubmitToAdmin
+                ? 'Submit completed & assessed client file to Admin queue'
+                : 'Complete/skip all 4 steps and run an assessment before submitting'
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#22C55E] hover:brightness-110 text-[#0B0B0D] text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Submit to Admin</span>
+          </button>
         </div>
       </div>
 
-      {/* 2. Compact Toolbar Strip */}
+      {/* 2. Compact Toolbar Strip (Removed client selector dropdown & What-If JSON button; Dual PDF/JSON Export menu) */}
       <div className="px-4 py-2.5 border-b border-[#232329] bg-[#0F0F12] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 flex-wrap">
-          <select
-            value={clientDetail.id}
-            onChange={(e) => onSelectClient(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] text-xs text-[#F4F4F5] focus:border-[#E84C3D] focus:outline-none max-w-[260px]"
-          >
-            {sortedClients.map((c) => {
-              const p = mapRiskTierToPriority(c.latest_risk_tier);
-              return (
-                <option key={c.id} value={c.id}>
-                  {p ? `[${p.code}] ` : '[--] '}
-                  {c.display_name}
-                </option>
-              );
-            })}
-          </select>
-
-          <div className="inline-flex items-center gap-1 bg-[#141418] border border-[#232329] rounded-lg p-0.5">
-            {(['ALL', 'Low', 'Moderate', 'High', 'Decline'] as const).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                onClick={() => onTierFilterChange(tier)}
-                className={`px-2 py-1 rounded text-[11px] font-medium transition ${
-                  tierFilter === tier
-                    ? 'bg-[#24242B] text-[#F4F4F5]'
-                    : 'text-[#71717A] hover:text-[#D4D4D8]'
-                }`}
-              >
-                {tier}
-              </button>
-            ))}
-          </div>
+        <div className="inline-flex items-center gap-1 bg-[#141418] border border-[#232329] rounded-lg p-0.5">
+          {(['ALL', 'Low', 'Moderate', 'High', 'Decline'] as const).map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => onTierFilterChange(tier)}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium transition ${
+                tierFilter === tier
+                  ? 'bg-[#24242B] text-[#F4F4F5]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              {tier}
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap relative">
           <button
             type="button"
             onClick={() => onOpenTab('onboarding')}
@@ -353,23 +349,41 @@ export function RiskTriageBoard({
             <FileText className="w-3 h-3" />
             4-Step Docs
           </button>
-          <button
-            type="button"
-            onClick={() => onOpenTab('inspector')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] transition"
-          >
-            <SlidersHorizontal className="w-3 h-3" />
-            What-If JSON
-          </button>
-          <button
-            type="button"
-            onClick={handleExportBriefJson}
-            disabled={!brief}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] transition disabled:opacity-40"
-          >
-            <Download className="w-3 h-3" />
-            Export Report
-          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowExportMenu((m) => !m)}
+              disabled={!brief || exportingPdf}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[11px] text-[#D4D4D8] hover:text-[#F4F4F5] transition disabled:opacity-40"
+            >
+              <Download className="w-3 h-3 text-[#E84C3D]" />
+              <span>{exportingPdf ? 'Exporting PDF...' : 'Export Report'}</span>
+              <ChevronDown className="w-3 h-3 text-[#71717A]" />
+            </button>
+
+            {showExportMenu && brief && (
+              <div className="absolute right-0 mt-1.5 w-48 z-30 rounded-xl bg-[#141418] border border-[#2A2A32] shadow-2xl p-1.5 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => void handleExportBriefPdf()}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#1E1E25] text-xs text-[#F4F4F5] flex items-center gap-2 transition"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#E84C3D]" />
+                  Export as PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportBriefJson}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#1E1E25] text-xs text-[#D4D4D8] flex items-center gap-2 transition"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-[#3B82F6]" />
+                  Export as JSON
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setSelectedRuleIdx(0)}
@@ -381,7 +395,7 @@ export function RiskTriageBoard({
         </div>
       </div>
 
-      {/* 3. Visual Risk & Pipeline Strip (Replaces Waveform Area on PDF Page 2) */}
+      {/* 3. Visual Risk & Pipeline Strip */}
       <div className="p-4 space-y-4">
         <div className="bg-[#121216] border border-[#232329] rounded-xl p-4 space-y-3.5">
           {/* 4 Underwriting Stages + Verdict Banner */}
@@ -444,7 +458,10 @@ export function RiskTriageBoard({
               )}
 
               <div className="px-3 py-2 rounded-lg bg-[#16161B] border border-[#2A2A32] text-xs font-mono text-[#D4D4D8]">
-                Deductible: <span className="text-[#F4F4F5] font-semibold">{formatInr(brief?.applicable_deductible_inr)}</span>
+                Deductible:{' '}
+                <span className="text-[#F4F4F5] font-semibold">
+                  {formatInr(brief?.applicable_deductible_inr)}
+                </span>
               </div>
 
               {latencyMs !== null && (
@@ -514,68 +531,11 @@ export function RiskTriageBoard({
           </div>
         </div>
 
-        {/* 4. Interactive Clause / Attribute Pill Grid (Matches Color-Coded Tag Rows on PDF Page 2) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#71717A]">
-              EVALUATED UNDERWRITING CLAUSES — CLICK ANY PILL TO INSPECT
-            </span>
-            {brief?.policy_version && (
-              <span className="text-[10px] font-mono text-[#71717A]">
-                Policy {brief.policy_version}
-              </span>
-            )}
-          </div>
-
-          {evaluations.length === 0 ? (
-            <div className="bg-[#141418] border border-dashed border-[#2A2A32] rounded-xl p-6 text-center text-xs text-[#71717A]">
-              No deterministic rule evaluations yet. Click{' '}
-              <span className="text-[#FF6B6B] font-semibold">Run Assessment</span> to evaluate all
-              19 Indian commercial P&amp;C clauses.
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {evaluations.map((ev, idx) => {
-                const isSelected = idx === selectedRuleIdx;
-                const dotCls =
-                  ev.status === 'PASS'
-                    ? 'bg-[#22C55E]'
-                    : ev.status === 'BREACH'
-                      ? 'bg-[#E84C3D]'
-                      : ev.status === 'NOT_APPLICABLE'
-                        ? 'bg-[#71717A]'
-                        : 'bg-[#F5A623]';
-                return (
-                  <button
-                    key={`${ev.rule_id}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRuleIdx(idx);
-                      onHighlightClause(ev.clause_id);
-                    }}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs border transition ${
-                      isSelected
-                        ? 'bg-[#2A1517] border-[#E84C3D] text-[#F4F4F5] shadow-sm'
-                        : 'bg-[#141418] border-[#26262C] hover:border-[#3A3A44] text-[#D4D4D8]'
-                    }`}
-                  >
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
-                    <span className="font-mono font-semibold">{ev.clause_id}</span>
-                    <span className="text-[11px] text-[#A1A1AA] max-w-[160px] truncate">
-                      {ev.description}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* 5. Bottom Focused Inspector Panel (Matches Bottom Editing Card on PDF Page 2) */}
-        {selectedRule && (
+        {/* 4. Focused Clause Inspector Panel (Clause pill grid removed per spec; prev/next stepping preserved) */}
+        {selectedRule ? (
           <div className="bg-[#141418] border border-[#2A2A32] rounded-xl p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232329] pb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#E84C3D]" />
                 <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#F4F4F5]">
                   INSPECTING CLAUSE {selectedRule.clause_id} · {selectedRuleIdx + 1} OF{' '}
@@ -585,6 +545,35 @@ export function RiskTriageBoard({
               </div>
 
               <div className="flex items-center gap-2">
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={selectedRuleIdx <= 0}
+                    onClick={() => {
+                      const next = Math.max(0, selectedRuleIdx - 1);
+                      setSelectedRuleIdx(next);
+                      onHighlightClause(evaluations[next].clause_id);
+                    }}
+                    className="p-1 rounded bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[#A1A1AA] disabled:opacity-40"
+                    title="Previous clause"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedRuleIdx >= evaluations.length - 1}
+                    onClick={() => {
+                      const next = Math.min(evaluations.length - 1, selectedRuleIdx + 1);
+                      setSelectedRuleIdx(next);
+                      onHighlightClause(evaluations[next].clause_id);
+                    }}
+                    className="p-1 rounded bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[#A1A1AA] disabled:opacity-40"
+                    title="Next clause"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -684,7 +673,7 @@ export function RiskTriageBoard({
               </div>
             </div>
 
-            {/* Inline Action Controls (Binding Condition Workflow + Quick Navigation) */}
+            {/* Inline Action Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[#232329]">
               <div className="flex items-center gap-2 flex-wrap">
                 {matchingCondition ? (
@@ -742,6 +731,12 @@ export function RiskTriageBoard({
                 {condError}
               </div>
             )}
+          </div>
+        ) : (
+          <div className="bg-[#141418] border border-dashed border-[#2A2A32] rounded-xl p-6 text-center text-xs text-[#71717A]">
+            No deterministic rule evaluations yet. Click{' '}
+            <span className="text-[#FF6B6B] font-semibold">Run Assessment</span> to evaluate all
+            19 Indian commercial P&amp;C clauses.
           </div>
         )}
       </div>

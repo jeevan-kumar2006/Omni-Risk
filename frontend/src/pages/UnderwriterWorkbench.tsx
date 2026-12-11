@@ -1,27 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   ArrowLeftRight,
-  Banknote,
   BarChart3,
+  BookOpen,
   Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FileCheck2,
-  FileJson,
   Flag,
-  Flame,
   Folder,
-  Gift,
   History,
-  Info,
   LifeBuoy,
   LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -37,21 +32,30 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { API_BASE_URL, apiClient } from '../api/client';
 import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
+import { BindingConditionsPage } from '../components/BindingConditionsPage';
+import { CriticalBreachesPage } from '../components/CriticalBreachesPage';
+import { GuidelinesPage } from '../components/GuidelinesPage';
 import { JsonImportModal } from '../components/JsonImportModal';
 import { LiveJsonInspector } from '../components/LiveJsonInspector';
 import { OnboardingWizard } from '../components/OnboardingWizard';
 import { PolicyEvidencePanel } from '../components/PolicyEvidencePanel';
-import { ProjectsOverview } from '../components/ProjectsOverview';
 import { RiskScorecard } from '../components/RiskScorecard';
 import { RiskTriageBoard } from '../components/RiskTriageBoard';
 import { RuleEvaluationPage } from '../components/RuleEvaluationPage';
+import { SubmitDecisionModal } from '../components/SubmitDecisionModal';
 import { SupportCenter } from '../components/SupportCenter';
 import { UnderwriterProfilePage } from '../components/UnderwriterProfilePage';
 import { WalletIncentivesPage } from '../components/WalletIncentivesPage';
 import { useAuth } from '../context/AuthContext';
-import type { AnalyticsSummary, ClientDetail, ClientSummary, IndianRiskBrief } from '../types/omniRisk';
+import type {
+  AnalyticsSummary,
+  ClientDetail,
+  ClientSummary,
+  IndianRiskBrief,
+  SubmissionDecision,
+} from '../types/omniRisk';
 import { mapRiskTierToPriority, sortClientsByApprovalPriority } from '../utils/priorityTiers';
 
 const TIER_PILL: Record<string, string> = {
@@ -62,7 +66,15 @@ const TIER_PILL: Record<string, string> = {
 };
 
 type RiskFilterTier = 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline';
-type MainNavSection = 'projects' | 'triage' | 'portfolio' | 'support' | 'rule_eval' | 'profile' | 'wallet';
+type MainNavSection =
+  | 'triage'
+  | 'support'
+  | 'wallet'
+  | 'rule_eval'
+  | 'breaches'
+  | 'conditions'
+  | 'guidelines'
+  | 'profile';
 
 function getInitials(name?: string | null): string {
   if (!name) return 'UW';
@@ -79,6 +91,10 @@ export function UnderwriterWorkbench() {
   const [activeTab, setActiveTab] = useState<'scorecard' | 'onboarding' | 'inspector' | 'history'>('scorecard');
   const [navSection, setNavSection] = useState<MainNavSection>('triage');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [submittedCount, setSubmittedCount] = useState<number>(0);
+  const [submissionResetActive, setSubmissionResetActive] = useState(false);
+  const [showSubmittedBadge, setShowSubmittedBadge] = useState(false);
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [brief, setBrief] = useState<IndianRiskBrief | null>(null);
   const [isWhatIfPreview, setIsWhatIfPreview] = useState(false);
   const [highlightedClauseId, setHighlightedClauseId] = useState<string | null>(null);
@@ -94,9 +110,7 @@ export function UnderwriterWorkbench() {
   // Shell UI states
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [clientsExpanded, setClientsExpanded] = useState(true);
-  const [analysisExpanded, setAnalysisExpanded] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(true);
-  const [guidelinesExpanded, setGuidelinesExpanded] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       return localStorage.getItem('omni_risk_theme') === 'light' ? 'light' : 'dark';
@@ -109,7 +123,6 @@ export function UnderwriterWorkbench() {
   const [showFiltersBar, setShowFiltersBar] = useState(false);
   const [showEvidenceDrawer, setShowEvidenceDrawer] = useState(false);
   const [showEvidenceSplit, setShowEvidenceSplit] = useState(true);
-  const [showInfoPopover, setShowInfoPopover] = useState(false);
   const [showSlaPopover, setShowSlaPopover] = useState(false);
   const [autoCompareHistory, setAutoCompareHistory] = useState(false);
 
@@ -126,12 +139,14 @@ export function UnderwriterWorkbench() {
   }, [assessing]);
 
   const refreshClients = async (selectId?: string) => {
-    const [list, summary] = await Promise.all([
+    const [list, summary, mySubs] = await Promise.all([
       apiClient.listClients(),
       apiClient.getAnalyticsSummary(7).catch(() => null),
+      apiClient.getMySubmissions().catch(() => null),
     ]);
     setClients(list);
     if (summary) setAnalytics(summary);
+    if (mySubs) setSubmittedCount(mySubs.submitted_count);
     const targetId = selectId || selectedId || (list[0]?.id ?? null);
     if (targetId && list.some((c) => c.id === targetId)) {
       setSelectedId(targetId);
@@ -144,6 +159,7 @@ export function UnderwriterWorkbench() {
     setErrorMsg(null);
     setHighlightedClauseId(null);
     setIsWhatIfPreview(false);
+    setSubmissionResetActive(false);
     const detail = await apiClient.getClient(id);
     setClientDetail(detail);
     setBrief(detail.latest_assessment || null);
@@ -222,7 +238,8 @@ export function UnderwriterWorkbench() {
   const criticalBreachCount =
     brief?.guideline_breaches?.filter((b) => b.severity === 'Critical').length ?? 0;
 
-  const progressPct = Math.min(100, Math.max(0, (completedSteps / 4) * 100));
+  const displayCompletedSteps = submissionResetActive ? 0 : completedSteps;
+  const progressPct = Math.min(100, Math.max(0, (displayCompletedSteps / 4) * 100));
 
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -270,54 +287,31 @@ export function UnderwriterWorkbench() {
     }
   };
 
-  const scrollToScorecardSection = (elementId: string) => {
-    setNavSection('triage');
-    setActiveTab('scorecard');
-    window.setTimeout(() => {
-      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  };
-
   const isFiltering = searchQuery.trim().length > 0 || tierFilter !== 'ALL' || showFiltersBar;
 
   const activeBreadcrumb =
-    navSection === 'projects'
-      ? 'Projects'
-      : navSection === 'support'
-        ? 'Support'
-        : navSection === 'rule_eval'
-          ? 'Rule Evaluation'
-          : navSection === 'profile'
-            ? 'Profile'
-            : navSection === 'portfolio'
-              ? 'Portfolio Overview'
-              : navSection === 'wallet'
-                ? 'Commission Wallet'
-                : clientDetail?.display_name || 'Risk Triage';
+    navSection === 'support'
+      ? 'Support'
+      : navSection === 'rule_eval'
+        ? 'Rule Evaluation'
+        : navSection === 'breaches'
+          ? 'Critical Breaches'
+          : navSection === 'conditions'
+            ? 'Binding Conditions'
+            : navSection === 'guidelines'
+              ? 'Guidelines'
+              : navSection === 'profile'
+                ? 'Profile'
+                : navSection === 'wallet'
+                  ? 'Wallet'
+                  : clientDetail?.display_name || 'Client Triage';
 
-  const headerTitle =
-    navSection === 'projects'
-      ? 'Projects'
-      : navSection === 'support'
-        ? 'Support'
-        : navSection === 'rule_eval'
-          ? 'Rule Evaluation'
-          : navSection === 'profile'
-            ? 'Profile'
-            : navSection === 'portfolio'
-              ? 'Portfolio Overview'
-              : navSection === 'wallet'
-                ? 'Commission Wallet'
-                : clientDetail?.display_name || 'Risk Triage';
-
-  const hasDedicatedPageHeader =
-    navSection === 'projects' ||
-    navSection === 'support' ||
-    navSection === 'rule_eval' ||
-    navSection === 'profile' ||
-    navSection === 'wallet';
-
-  const isRiskTriageActive = navSection === 'triage' && (activeTab === 'scorecard' || activeTab === 'onboarding');
+  const defaultSubmitDecision: SubmissionDecision =
+    brief?.overall_risk_tier === 'Low'
+      ? 'RECOMMEND_APPROVE'
+      : brief?.overall_risk_tier === 'Decline'
+        ? 'RECOMMEND_DECLINE'
+        : 'CONDITIONAL_APPROVAL';
 
   return (
     <div
@@ -366,12 +360,22 @@ export function UnderwriterWorkbench() {
             <span className="font-display font-semibold tabular-nums text-[#F4F4F5]">₹0</span>
           </button>
 
-          <div
-            className="w-7 h-7 rounded-full bg-gradient-to-br from-[#2A1517] to-[#1E1E25] border border-[#4A2024] flex items-center justify-center text-[10px] font-mono font-bold text-[#FF6B6B]"
+          <button
+            type="button"
+            onClick={() => setNavSection('profile')}
+            className="w-7 h-7 rounded-full bg-gradient-to-br from-[#2A1517] to-[#1E1E25] border border-[#4A2024] flex items-center justify-center text-[10px] font-mono font-bold text-[#FF6B6B] overflow-hidden"
             title={user?.full_name || 'Underwriter'}
           >
-            {getInitials(user?.full_name)}
-          </div>
+            {user?.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt={user.full_name}
+                className="w-full h-full rounded-full object-cover"
+              />
+            ) : (
+              getInitials(user?.full_name)
+            )}
+          </button>
 
           <button
             type="button"
@@ -413,241 +417,136 @@ export function UnderwriterWorkbench() {
               </button>
             </div>
 
-            {/* Primary Navigation Menu */}
+            {/* Primary Navigation Menu (Simplified Clean Structure) */}
             <nav className="space-y-1">
-              {/* Projects Overview (PDF Page 1) */}
-              <button
-                type="button"
-                onClick={() => setNavSection('projects')}
-                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
-                  navSection === 'projects'
-                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
-                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                }`}
-              >
-                {navSection === 'projects' && (
-                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
-                )}
-                <Folder
-                  className={`w-4 h-4 shrink-0 ${
-                    navSection === 'projects' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
-                  }`}
-                />
-                {!sidebarCollapsed && <span className="text-xs font-medium">Projects</span>}
-              </button>
-
-              {/* Clients (Expandable selector) */}
+              {/* 1. Clients (Expandable list + New Client button) */}
               <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (sidebarCollapsed) {
-                      setSidebarCollapsed(false);
-                      setClientsExpanded(true);
-                    } else {
-                      setClientsExpanded((e) => !e);
-                    }
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Folder className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                    {!sidebarCollapsed && <span className="truncate">Clients ({clients.length})</span>}
-                  </span>
-                  {!sidebarCollapsed &&
-                    (clientsExpanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
-                    ))}
-                </button>
+                <div className="flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sidebarCollapsed) {
+                        setSidebarCollapsed(false);
+                        setClientsExpanded(true);
+                      } else {
+                        setClientsExpanded((e) => !e);
+                      }
+                    }}
+                    className="flex-1 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition min-w-0"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Folder className="w-4 h-4 text-[#E84C3D] shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">Clients ({clients.length})</span>}
+                    </span>
+                    {!sidebarCollapsed &&
+                      (clientsExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
+                      ))}
+                  </button>
+                  {!sidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => setShowNewModal(true)}
+                      title="Create New Client"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[10px] font-mono text-[#D4D4D8] hover:text-[#F4F4F5] shrink-0 transition"
+                    >
+                      <Plus className="w-3 h-3 text-[#E84C3D]" />
+                      New
+                    </button>
+                  )}
+                </div>
 
                 {!sidebarCollapsed && clientsExpanded && (
-                  <div className="mt-1 ml-2 pl-2 border-l border-[#232329] space-y-1 max-h-64 overflow-y-auto pr-1">
-                    {loadingClients ? (
-                      <div className="text-[11px] text-[#71717A] py-1.5 px-2">Loading clients...</div>
-                    ) : filteredClients.length === 0 ? (
-                      <div className="text-[11px] text-[#71717A] py-1.5 px-2">No matching clients</div>
-                    ) : (
-                      filteredClients.map((c) => {
-                        const isSelected = c.id === selectedId;
-                        const prio = mapRiskTierToPriority(c.latest_risk_tier);
-                        return (
-                          <div
-                            key={c.id}
-                            onClick={() => {
-                              setSelectedId(c.id);
-                              setNavSection('triage');
-                            }}
-                            className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer text-[11px] transition ${
-                              isSelected
-                                ? 'bg-[#1B1B21] text-[#F4F4F5] border border-[#2A2A32]'
-                                : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#16161B]'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="truncate font-medium">{c.display_name}</span>
-                                {prio && (
-                                  <span
-                                    title={prio.approvalPriority}
-                                    className={`px-1 py-0.2 rounded text-[9px] font-mono border shrink-0 ${prio.badgeClass}`}
-                                  >
-                                    {prio.code}
-                                  </span>
-                                )}
+                  <div className="mt-1.5 ml-2 pl-2 border-l border-[#232329] space-y-1.5">
+                    <div className="relative pr-1">
+                      <Search className="w-3 h-3 text-[#71717A] absolute left-2 top-2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter clients..."
+                        className="w-full bg-[#0B0B0D] border border-[#232329] focus:border-[#E84C3D] rounded-md pl-6 pr-2 py-1 text-[11px] text-[#F4F4F5] placeholder-[#71717A] outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                      {loadingClients ? (
+                        <div className="text-[11px] text-[#71717A] py-1.5 px-2">Loading clients...</div>
+                      ) : filteredClients.length === 0 ? (
+                        <div className="text-[11px] text-[#71717A] py-1.5 px-2">No matching clients</div>
+                      ) : (
+                        filteredClients.map((c) => {
+                          const isSelected = c.id === selectedId && navSection === 'triage';
+                          const prio = mapRiskTierToPriority(c.latest_risk_tier);
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => {
+                                setSelectedId(c.id);
+                                setNavSection('triage');
+                              }}
+                              className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer text-[11px] transition ${
+                                isSelected
+                                  ? 'bg-[#1B1B21] text-[#F4F4F5] border border-[#2A2A32]'
+                                  : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#16161B]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="truncate font-medium">{c.display_name}</span>
+                                  {prio && (
+                                    <span
+                                      title={prio.approvalPriority}
+                                      className={`px-1 py-0.2 rounded text-[9px] font-mono border shrink-0 ${prio.badgeClass}`}
+                                    >
+                                      {prio.code}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#71717A]">
+                                  <span>{c.completed_steps}/4</span>
+                                  {c.latest_irdai_product && <span>· {c.latest_irdai_product}</span>}
+                                  {c.latest_risk_tier && (
+                                    <span
+                                      className={
+                                        c.latest_risk_tier === 'Low'
+                                          ? 'text-[#22C55E]'
+                                          : c.latest_risk_tier === 'Moderate'
+                                            ? 'text-[#F5A623]'
+                                            : c.latest_risk_tier === 'Decline'
+                                              ? 'text-rose-400'
+                                              : 'text-orange-400'
+                                      }
+                                    >
+                                      · {c.latest_risk_tier}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#71717A]">
-                                <span>{c.completed_steps}/4</span>
-                                {c.latest_irdai_product && <span>· {c.latest_irdai_product}</span>}
-                                {c.latest_risk_tier && (
-                                  <span
-                                    className={
-                                      c.latest_risk_tier === 'Low'
-                                        ? 'text-[#22C55E]'
-                                        : c.latest_risk_tier === 'Moderate'
-                                          ? 'text-[#F5A623]'
-                                          : c.latest_risk_tier === 'Decline'
-                                            ? 'text-rose-400'
-                                            : 'text-orange-400'
-                                    }
-                                  >
-                                    · {c.latest_risk_tier}
-                                  </span>
-                                )}
-                              </div>
+                              {!c.slug && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteClient(c);
+                                  }}
+                                  className="opacity-0 group-hover:opacity-100 text-[#71717A] hover:text-rose-400 p-0.5 transition"
+                                  title="Delete custom client"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
-                            {!c.slug && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setConfirmDeleteClient(c);
-                                }}
-                                className="opacity-0 group-hover:opacity-100 text-[#71717A] hover:text-rose-400 p-0.5 transition"
-                                title="Delete custom client"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Risk Triage (Active default) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection('triage');
-                  setActiveTab('scorecard');
-                }}
-                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
-                  isRiskTriageActive
-                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
-                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                }`}
-              >
-                {isRiskTriageActive && (
-                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
-                )}
-                <Activity
-                  className={`w-4 h-4 shrink-0 ${isRiskTriageActive ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'}`}
-                />
-                {!sidebarCollapsed && (
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold leading-tight">Risk Triage</div>
-                    <div className="text-[10px] font-mono text-[#71717A] leading-tight mt-0.5">
-                      4-Step · &lt;20s
-                    </div>
-                  </div>
-                )}
-              </button>
-
-              {/* Portfolio */}
-              <button
-                type="button"
-                onClick={() => setNavSection('portfolio')}
-                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
-                  navSection === 'portfolio'
-                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
-                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                }`}
-              >
-                {navSection === 'portfolio' && (
-                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
-                )}
-                <Trophy
-                  className={`w-4 h-4 shrink-0 ${
-                    navSection === 'portfolio' ? 'text-[#F5A623]' : 'text-[#A1A1AA]'
-                  }`}
-                />
-                {!sidebarCollapsed && <span className="text-xs font-medium">Portfolio</span>}
-              </button>
-
-              {/* JSON Import */}
-              <button
-                type="button"
-                onClick={() => setShowJsonImport(true)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
-              >
-                <FileJson className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                {!sidebarCollapsed && <span>JSON Import</span>}
-              </button>
-
-              {/* What-If Lab */}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection('triage');
-                  setActiveTab('inspector');
-                }}
-                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
-                  navSection === 'triage' && activeTab === 'inspector'
-                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
-                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                }`}
-              >
-                {navSection === 'triage' && activeTab === 'inspector' && (
-                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
-                )}
-                <SlidersHorizontal
-                  className={`w-4 h-4 shrink-0 ${
-                    navSection === 'triage' && activeTab === 'inspector' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
-                  }`}
-                />
-                {!sidebarCollapsed && <span className="text-xs font-medium">What-If Lab</span>}
-              </button>
-
-              {/* History & Diff */}
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoCompareHistory(false);
-                  setNavSection('triage');
-                  setActiveTab('history');
-                }}
-                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
-                  navSection === 'triage' && activeTab === 'history'
-                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
-                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                }`}
-              >
-                {navSection === 'triage' && activeTab === 'history' && (
-                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
-                )}
-                <History
-                  className={`w-4 h-4 shrink-0 ${
-                    navSection === 'triage' && activeTab === 'history' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
-                  }`}
-                />
-                {!sidebarCollapsed && <span className="text-xs font-medium">History &amp; Diff</span>}
-              </button>
-
-              {/* Support & Escalations (PDF Page 3) */}
+              {/* 2. Support */}
               <button
                 type="button"
                 onClick={() => setNavSection('support')}
@@ -668,7 +567,7 @@ export function UnderwriterWorkbench() {
                 {!sidebarCollapsed && <span className="text-xs font-medium">Support</span>}
               </button>
 
-              {/* Wallet */}
+              {/* 3. Wallet */}
               <button
                 type="button"
                 onClick={() => setNavSection('wallet')}
@@ -696,60 +595,13 @@ export function UnderwriterWorkbench() {
                 )}
               </button>
 
-              {/* Expandable Analysis */}
+              {/* 4. Audit Reports (Expandable: Rule Evaluation, Critical Breaches, Binding Conditions) */}
               <div>
                 <button
                   type="button"
                   onClick={() => {
                     if (sidebarCollapsed) {
-                      setShowEvidenceDrawer(true);
-                    } else {
-                      setAnalysisExpanded((a) => !a);
-                    }
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Sparkles className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                    {!sidebarCollapsed && <span>Analysis</span>}
-                  </span>
-                  {!sidebarCollapsed &&
-                    (analysisExpanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
-                    ))}
-                </button>
-                {!sidebarCollapsed && analysisExpanded && (
-                  <div className="mt-1 ml-6 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowEvidenceDrawer(true)}
-                      className="w-full text-left px-2 py-1.5 rounded text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/50 transition"
-                    >
-                      Evidence Drawer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNavSection('triage');
-                        setActiveTab('onboarding');
-                      }}
-                      className="w-full text-left px-2 py-1.5 rounded text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/50 transition"
-                    >
-                      4-Step Extraction Review
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Expandable Audit Reports (expanded by default) */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (sidebarCollapsed) {
-                      scrollToScorecardSection('section-rule-evaluations');
+                      setNavSection('rule_eval');
                     } else {
                       setAuditExpanded((a) => !a);
                     }
@@ -788,12 +640,20 @@ export function UnderwriterWorkbench() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => scrollToScorecardSection('section-critical-breaches')}
-                      className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
+                      onClick={() => setNavSection('breaches')}
+                      className={`w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md text-[11px] transition ${
+                        navSection === 'breaches'
+                          ? 'bg-[#1B1B21] text-[#F4F4F5] font-medium'
+                          : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                      }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <ShieldAlert className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-                        <span className="truncate">Critical breaches</span>
+                        <ShieldAlert
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            navSection === 'breaches' ? 'text-[#E84C3D]' : 'text-[#71717A]'
+                          }`}
+                        />
+                        <span className="truncate">Critical Breaches</span>
                       </span>
                       <span
                         className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${
@@ -802,59 +662,51 @@ export function UnderwriterWorkbench() {
                             : 'bg-emerald-500/15 text-[#22C55E] border border-emerald-500/30'
                         }`}
                       >
-                        {brief ? `${breachCount}` : '0%'}
+                        {brief ? `${breachCount}` : '0'}
                       </span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => scrollToScorecardSection('section-binding-conditions')}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
+                      onClick={() => setNavSection('conditions')}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] transition ${
+                        navSection === 'conditions'
+                          ? 'bg-[#1B1B21] text-[#F4F4F5] font-medium'
+                          : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                      }`}
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-                      <span className="truncate">Binding conditions</span>
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          navSection === 'conditions' ? 'text-[#E84C3D]' : 'text-[#71717A]'
+                        }`}
+                      />
+                      <span className="truncate">Binding Conditions</span>
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Expandable Guidelines */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (sidebarCollapsed) {
-                      setShowEvidenceDrawer(true);
-                    } else {
-                      setGuidelinesExpanded((g) => !g);
-                    }
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                    {!sidebarCollapsed && <span>Guidelines</span>}
-                  </span>
-                  {!sidebarCollapsed &&
-                    (guidelinesExpanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
-                    ))}
-                </button>
-                {!sidebarCollapsed && guidelinesExpanded && (
-                  <div className="mt-1 ml-6 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowEvidenceDrawer(true)}
-                      className="w-full text-left px-2 py-1.5 rounded text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/50 transition"
-                    >
-                      Retrieved Clause Evidence
-                    </button>
-                  </div>
+              {/* 5. Guidelines (Dedicated Full Page) */}
+              <button
+                type="button"
+                onClick={() => setNavSection('guidelines')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  navSection === 'guidelines'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {navSection === 'guidelines' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
                 )}
-              </div>
+                <BookOpen
+                  className={`w-4 h-4 shrink-0 ${
+                    navSection === 'guidelines' ? 'text-[#E84C3D]' : 'text-[#A1A1AA]'
+                  }`}
+                />
+                {!sidebarCollapsed && <span className="text-xs font-medium">Guidelines</span>}
+              </button>
 
-              {/* Underwriter Profile & Activity (PDF Page 5) */}
+              {/* 6. Profile */}
               <button
                 type="button"
                 onClick={() => setNavSection('profile')}
@@ -874,14 +726,38 @@ export function UnderwriterWorkbench() {
                 />
                 {!sidebarCollapsed && <span className="text-xs font-medium">Profile</span>}
               </button>
+
+              {/* 7. Swagger /docs */}
+              <a
+                href={`${API_BASE_URL}/docs`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ExternalLink className="w-4 h-4 text-[#A1A1AA] shrink-0" />
+                  {!sidebarCollapsed && <span>Swagger /docs</span>}
+                </span>
+              </a>
             </nav>
           </div>
 
           {/* Pinned Bottom Profile Footer */}
           <div className="border-t border-[#232329] p-3 space-y-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#E84C3D] to-[#FF5A4E] flex items-center justify-center text-[11px] font-mono font-bold text-white shrink-0">
-                {getInitials(user?.full_name)}
+            <div
+              onClick={() => setNavSection('profile')}
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer hover:opacity-90 transition"
+            >
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#E84C3D] to-[#FF5A4E] flex items-center justify-center text-[11px] font-mono font-bold text-white shrink-0 overflow-hidden">
+                {user?.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.full_name}
+                    className="w-full h-full rounded-full object-cover"
+                  />
+                ) : (
+                  getInitials(user?.full_name)
+                )}
               </div>
               {!sidebarCollapsed && (
                 <div className="min-w-0 flex-1">
@@ -904,159 +780,54 @@ export function UnderwriterWorkbench() {
 
         {/* 3. Main Workspace Content Area */}
         <main className="flex-1 bg-[#0B0B0D] p-6 pb-24 space-y-5 overflow-y-auto min-w-0">
-          {/* 3A. Page Header & Action Bar (hidden on dedicated Page 1/3/4/5 views which render their own headers) */}
-          {!hasDedicatedPageHeader && (
-          <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
-            <div className="flex items-center gap-2.5 relative min-w-0">
-              <h1 className="text-xl font-display font-bold text-[#F4F4F5] tracking-tight truncate max-w-[420px]">
-                {headerTitle}
-              </h1>
-              <button
-                type="button"
-                onClick={() => setShowInfoPopover((p) => !p)}
-                title="Workspace & client metadata"
-                className="w-5 h-5 rounded-full bg-[#16161B] border border-[#2A2A32] hover:border-[#3A3A44] flex items-center justify-center text-[#71717A] hover:text-[#F4F4F5] shrink-0 transition"
-              >
-                <Info className="w-3 h-3" />
-              </button>
-
-              {showInfoPopover && clientDetail && (
-                <div className="absolute top-8 left-0 z-30 w-72 p-3 rounded-xl bg-[#141418] border border-[#26262C] shadow-2xl text-xs space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                      Workspace Telemetry
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowInfoPopover(false)}
-                      className="text-[#71717A] hover:text-[#F4F4F5]"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#71717A]">Client ID</span>
-                    <code className="font-mono text-[#F4F4F5]">{clientDetail.id.slice(0, 8)}</code>
-                  </div>
-                  {clientDetail.slug && (
-                    <div className="flex justify-between">
-                      <span className="text-[#71717A]">Scenario</span>
-                      <code className="font-mono text-[#FF6B6B]">{clientDetail.slug}</code>
-                    </div>
-                  )}
-                  <div className="flex justify-between">
-                    <span className="text-[#71717A]">Policy Version</span>
-                    <code className="font-mono text-[#F4F4F5]">{brief?.policy_version || 'v1.0.0'}</code>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {/* 3 Uniform Outlined Action Buttons */}
-              <button
-                type="button"
-                onClick={() => setShowJsonImport(true)}
-                className="bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] hover:border-[#3F3F4A] font-display text-xs font-medium text-[#E4E4E7] px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
-              >
-                <FileJson className="w-3.5 h-3.5 text-[#E84C3D]" />
-                Import JSON
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowNewModal(true)}
-                className="bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] hover:border-[#3F3F4A] font-display text-xs font-medium text-[#E4E4E7] px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                New Client
-              </button>
-
-              <button
-                type="button"
-                disabled={assessing || !clientDetail}
-                onClick={() => void handleRunAssessment()}
-                className="bg-[#16161B] border border-[#E84C3D]/50 hover:bg-[#1E1E25] hover:border-[#E84C3D] disabled:opacity-50 font-display text-xs font-semibold text-[#F4F4F5] px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
-              >
-                <Play className="w-3.5 h-3.5 text-[#E84C3D]" />
-                {assessing ? (
-                  <span className="font-mono text-[#FF6B6B]">Assessing {elapsedSec.toFixed(1)}s...</span>
-                ) : (
-                  'Run Assessment'
-                )}
-              </button>
-
-              {/* Search box */}
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-2.5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search all clients: name or id..."
-                  className="bg-[#121216] border border-[#26262C] focus:border-[#E84C3D] rounded-xl pl-8 pr-3 py-2 text-xs text-[#F4F4F5] placeholder-[#71717A] w-60 outline-none transition"
-                />
-              </div>
-
-              {/* Far-Right Two Commission Placeholder Mini-KPIs */}
-              <div className="flex items-center gap-3 pl-2.5 border-l border-[#232329]">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center">
-                    <Banknote className="w-3.5 h-3.5 text-[#22C55E]" />
-                  </div>
-                  <div className="leading-tight">
-                    <div className="text-[10px] font-display font-medium uppercase tracking-wide text-[#71717A]">
-                      Earned
-                    </div>
-                    <div className="text-xs font-display font-bold tabular-nums text-[#F4F4F5]">₹0</div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#F5A623]/10 border border-[#F5A623]/25 flex items-center justify-center">
-                    <Gift className="w-3.5 h-3.5 text-[#F5A623]" />
-                  </div>
-                  <div className="leading-tight">
-                    <div className="text-[10px] font-display font-medium uppercase tracking-wide text-[#71717A]">
-                      Bonus
-                    </div>
-                    <div className="text-xs font-display font-bold tabular-nums text-[#F4F4F5]">+₹0</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          )}
-
-          {/* Dedicated Projects Overview (PDF Page 1) */}
-          {navSection === 'projects' && (
-            <ProjectsOverview
-              clients={clients}
-              analytics={analytics}
-              onOpenWorkspace={() => {
-                setNavSection('triage');
-                setActiveTab('scorecard');
-              }}
-            />
-          )}
-
-          {/* Dedicated Support & Escalation Center (PDF Page 3) */}
+          {/* Dedicated Support & Escalation Center */}
           {navSection === 'support' && (
             <SupportCenter
               isAdmin={user?.role === 'ADMIN'}
               clients={clients}
-              onOpenPolicyEvidence={() => setShowEvidenceDrawer(true)}
+              onOpenPolicyEvidence={() => setNavSection('guidelines')}
             />
           )}
 
-          {/* Dedicated Rule Evaluation Analytics Page (PDF Page 4) */}
+          {/* Dedicated Rule Evaluation Analytics Page */}
           {navSection === 'rule_eval' && (
             <RuleEvaluationPage clients={clients} initialAnalytics={analytics} />
           )}
 
-          {/* Dedicated Underwriter Profile & Activity Page (PDF Page 5) */}
+          {/* Dedicated Critical Breaches Audit Page */}
+          {navSection === 'breaches' && (
+            <CriticalBreachesPage
+              clients={clients}
+              initialClientId={selectedId || ''}
+              onSelectClientInWorkspace={(cid) => {
+                setSelectedId(cid);
+                setNavSection('triage');
+              }}
+            />
+          )}
+
+          {/* Dedicated Binding Conditions Workflow Page */}
+          {navSection === 'conditions' && (
+            <BindingConditionsPage
+              clients={clients}
+              initialClientId={selectedId || ''}
+              onSelectClientInWorkspace={(cid) => {
+                setSelectedId(cid);
+                setNavSection('triage');
+              }}
+            />
+          )}
+
+          {/* Dedicated Full-Page Guidelines & Underwriter User Guide */}
+          {navSection === 'guidelines' && <GuidelinesPage />}
+
+          {/* Dedicated Underwriter Profile & Activity Page */}
           {navSection === 'profile' && (
-            <UnderwriterProfilePage user={user} initialAnalytics={analytics} />
+            <UnderwriterProfilePage
+              user={user}
+              initialAnalytics={analytics}
+              submittedCount={submittedCount}
+            />
           )}
 
           {errorMsg && (
@@ -1075,110 +846,30 @@ export function UnderwriterWorkbench() {
           )}
 
           {/* Dedicated Wallet & Performance Incentives View (Hardcoded ₹0, Zero Deductions) */}
-          {navSection === 'wallet' && <WalletIncentivesPage />}
-
-          {/* Dedicated Portfolio Overview View */}
-          {navSection === 'portfolio' && (
-            <div className="bg-[#121216] border border-[#232329] rounded-xl p-6 space-y-5">
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#F5A623]/10 border border-[#F5A623]/30 flex items-center justify-center">
-                    <Trophy className="w-5 h-5 text-[#F5A623]" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-bold text-[#F4F4F5]">Underwriting Portfolio Summary</h2>
-                    <p className="text-xs text-[#71717A]">
-                      {clients.length} isolated commercial MSME workspaces scoped to {user?.full_name}.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNavSection('triage')}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] text-xs font-semibold text-white"
-                >
-                  Open Active Triage
-                </button>
-              </div>
-
-              {filteredClients.length === 0 ? (
-                <div className="bg-[#141418] border border-[#232329] rounded-xl p-10 text-center text-xs text-[#71717A]">
-                  No clients match your search or filter.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {filteredClients.map((c) => (
-                    <div
-                      key={c.id}
-                      onClick={() => {
-                        setSelectedId(c.id);
-                        setNavSection('triage');
-                      }}
-                      className={`p-4 rounded-xl border cursor-pointer transition ${
-                        c.id === selectedId
-                          ? 'bg-[#1B1B21] border-[#E84C3D]/60'
-                          : 'bg-[#141418] border-[#26262C] hover:border-[#3A3A44]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="text-xs font-bold text-[#F4F4F5]">{c.display_name}</div>
-                        {c.latest_risk_tier && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
-                              TIER_PILL[c.latest_risk_tier] || 'bg-[#18181D] text-[#A1A1AA] border-[#2A2A32]'
-                            }`}
-                          >
-                            {c.latest_risk_tier}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-[#71717A]">
-                        <span>{c.completed_steps}/4 steps</span>
-                        <span>{c.latest_irdai_product || 'Pending IRDAI'}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+          {navSection === 'wallet' && (
+            <WalletIncentivesPage submittedCount={submittedCount} />
           )}
 
-          {/* Main Risk Triage Workspace */}
+          {/* Main Client Workspace (Triage) */}
           {navSection === 'triage' && (
             <>
-              {/* Compact High-Density Risk Triage Board (PDF Page 2) */}
-              {clientDetail && (
-                <RiskTriageBoard
-                  clients={clients}
-                  clientDetail={clientDetail}
-                  brief={brief}
-                  isWhatIfPreview={isWhatIfPreview}
-                  assessing={assessing}
-                  elapsedSec={elapsedSec}
-                  tierFilter={tierFilter}
-                  onTierFilterChange={setTierFilter}
-                  onSelectClient={(id) => setSelectedId(id)}
-                  onRunAssessment={() => void handleRunAssessment()}
-                  onOpenImportJson={() => setShowJsonImport(true)}
-                  onOpenNewClient={() => setShowNewModal(true)}
-                  onOpenTab={(nextTab) => setActiveTab(nextTab)}
-                  onToggleEvidence={() => setShowEvidenceSplit((s) => !s)}
-                  onHighlightClause={(cid) => setHighlightedClauseId(cid)}
-                />
-              )}
-
-              {/* 3B. Hero Progress / Milestone Track Card */}
+              {/* 1. Dynamic Onboarding Progress Card AT THE VERY TOP */}
               <div className="bg-[#141418] border border-[#26262C] rounded-xl p-5 space-y-4 print:hidden">
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Zap className="w-4 h-4 text-[#E84C3D]" />
                       <span className="text-sm font-display font-bold text-[#F4F4F5]">
                         Onboarding Progress
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-[#2A1517] border border-[#4A2024] font-display text-xs font-semibold tabular-nums text-[#FF6B6B]">
-                        {completedSteps}/4 steps
+                        {displayCompletedSteps}/4 steps ({progressPct}%)
                       </span>
+                      {showSubmittedBadge && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[#22C55E] text-xs font-semibold">
+                          Submitted ✓
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[#71717A] mt-1 pl-6">
                       {skippedSteps} step{skippedSteps === 1 ? '' : 's'} skipped · Last run{' '}
@@ -1186,9 +877,11 @@ export function UnderwriterWorkbench() {
                     </p>
                   </div>
 
-                  <div className="bg-[#1C1C22] border border-[#2C2C34] rounded-full px-3 py-1 flex items-center gap-1.5">
-                    <Flame className="w-3.5 h-3.5 text-[#E84C3D]" />
-                    <span className="text-xs font-display font-bold text-[#F4F4F5]">1x</span>
+                  <div className="bg-[#1C1C22] border border-[#2C2C34] rounded-full px-3.5 py-1 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E]" />
+                    <span className="text-xs font-display font-bold text-[#F4F4F5] tabular-nums">
+                      {submittedCount} Files Submitted
+                    </span>
                   </div>
                 </div>
 
@@ -1197,7 +890,7 @@ export function UnderwriterWorkbench() {
                   <div className="relative">
                     {/* 3 Milestone Flag Pills at 25%, 50%, 75% */}
                     {[25, 50, 75].map((pct, idx) => {
-                      const reached = completedSteps >= idx + 1;
+                      const reached = displayCompletedSteps >= idx + 1;
                       return (
                         <div
                           key={pct}
@@ -1230,20 +923,20 @@ export function UnderwriterWorkbench() {
                     <div className="absolute -top-9 right-0 flex flex-col items-end">
                       <div
                         className={`inline-flex items-center justify-center p-1.5 rounded-full border transition ${
-                          completedSteps >= 4
+                          displayCompletedSteps >= 4
                             ? 'bg-emerald-500/15 border-emerald-500/40 text-[#22C55E] shadow-sm'
                             : 'bg-[#16161B] border-[#2A2A32] text-[#71717A]'
                         }`}
                       >
                         <Flag
                           className={`w-3 h-3 ${
-                            completedSteps >= 4 ? 'text-[#22C55E] fill-[#22C55E]/30' : 'text-[#71717A]'
+                            displayCompletedSteps >= 4 ? 'text-[#22C55E] fill-[#22C55E]/30' : 'text-[#71717A]'
                           }`}
                         />
                       </div>
                       <span
                         className={`w-px h-2 mt-0.5 mr-3 ${
-                          completedSteps >= 4 ? 'bg-[#22C55E]/60' : 'bg-[#2A2A32]'
+                          displayCompletedSteps >= 4 ? 'bg-[#22C55E]/60' : 'bg-[#2A2A32]'
                         }`}
                       />
                     </div>
@@ -1264,17 +957,37 @@ export function UnderwriterWorkbench() {
 
                     {/* Step Tick Scale */}
                     <div className="flex items-center justify-between mt-2 text-[11px] font-display font-medium text-[#71717A]">
-                      <span>0</span>
-                      <span>Step 1</span>
-                      <span>Step 2</span>
-                      <span>Step 3</span>
-                      <span>Step 4</span>
+                      <span>0%</span>
+                      <span>Step 1 (25%)</span>
+                      <span>Step 2 (50%)</span>
+                      <span>Step 3 (75%)</span>
+                      <span>Step 4 (100%)</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* 3C. Segmented Pill Tab Switcher */}
+              {/* 2. Compact Client Workspace Board */}
+              {clientDetail && (
+                <RiskTriageBoard
+                  clients={clients}
+                  clientDetail={clientDetail}
+                  brief={brief}
+                  isWhatIfPreview={isWhatIfPreview}
+                  assessing={assessing}
+                  elapsedSec={elapsedSec}
+                  tierFilter={tierFilter}
+                  onTierFilterChange={setTierFilter}
+                  onRunAssessment={() => void handleRunAssessment()}
+                  onOpenImportJson={() => setShowJsonImport(true)}
+                  onOpenSubmitModal={() => setShowSubmitModal(true)}
+                  onOpenTab={(nextTab) => setActiveTab(nextTab)}
+                  onToggleEvidence={() => setShowEvidenceSplit((s) => !s)}
+                  onHighlightClause={(cid) => setHighlightedClauseId(cid)}
+                />
+              )}
+
+              {/* 3. Segmented Pill Tab Switcher & Bottom Assessment History / Policy Evidence Section */}
               <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
                 <div className="bg-[#141418] border border-[#26262C] p-1 rounded-xl inline-flex flex-wrap gap-1">
                   <button
@@ -1455,6 +1168,7 @@ export function UnderwriterWorkbench() {
                         <OnboardingWizard
                           client={clientDetail}
                           onClientUpdated={async () => {
+                            setSubmissionResetActive(false);
                             await loadClientDetail(clientDetail.id);
                             await refreshClients(clientDetail.id);
                           }}
@@ -1465,6 +1179,7 @@ export function UnderwriterWorkbench() {
                         <LiveJsonInspector
                           client={clientDetail}
                           onUpdatedAndReassessed={async () => {
+                            setSubmissionResetActive(false);
                             await loadClientDetail(clientDetail.id);
                           }}
                           onRunAssessment={handleRunAssessment}
@@ -1502,6 +1217,8 @@ export function UnderwriterWorkbench() {
                                 setShowEvidenceDrawer(true);
                               }
                             }}
+                            onViewCriticalBreaches={() => setNavSection('breaches')}
+                            onViewBindingConditions={() => setNavSection('conditions')}
                           />
                         ) : (
                           <div className="bg-[#141418] rounded-xl border border-[#26262C] p-10 text-center space-y-3">
@@ -1573,12 +1290,12 @@ export function UnderwriterWorkbench() {
             <button
               type="button"
               onClick={() => {
-                setNavSection('portfolio');
+                setNavSection('rule_eval');
                 setShowSlaPopover(false);
               }}
               className="w-full py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[#F4F4F5] font-semibold transition"
             >
-              Open Portfolio View
+              Open Rule Evaluation
             </button>
           </div>
         )}
@@ -1725,6 +1442,23 @@ export function UnderwriterWorkbench() {
             } else {
               setActiveTab('onboarding');
             }
+          }}
+        />
+      )}
+
+      {showSubmitModal && clientDetail && (
+        <SubmitDecisionModal
+          clientId={clientDetail.id}
+          clientName={clientDetail.display_name}
+          defaultDecision={defaultSubmitDecision}
+          onClose={() => setShowSubmitModal(false)}
+          onSubmitted={async () => {
+            setShowSubmitModal(false);
+            setSubmittedCount((prev) => prev + 1);
+            setSubmissionResetActive(true);
+            setShowSubmittedBadge(true);
+            window.setTimeout(() => setShowSubmittedBadge(false), 3500);
+            await refreshClients(clientDetail.id);
           }}
         />
       )}

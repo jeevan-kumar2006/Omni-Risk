@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
+  CheckCircle2,
   Edit3,
   GitBranch,
   LifeBuoy,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   Shield,
   Sun,
   Trash2,
@@ -24,7 +26,13 @@ import {
 import { apiClient } from '../api/client';
 import { SupportCenter } from '../components/SupportCenter';
 import { useAuth } from '../context/AuthContext';
-import type { GuidelineClause, PolicyVersionItem, RoleType, User } from '../types/omniRisk';
+import type {
+  GuidelineClause,
+  PolicyVersionItem,
+  RoleType,
+  UnderwriterSubmission,
+  User,
+} from '../types/omniRisk';
 
 const CLAUSE_PARAM_KEYS: Record<string, string[]> = {
   'CL-1.1': ['bsus_max_inr', 'blus_max_inr', 'iar_min_inr', 'bsus_deductible_inr', 'blus_deductible_inr', 'sfsp_deductible_inr', 'iar_deductible_inr'],
@@ -45,10 +53,12 @@ function getInitials(name?: string | null): string {
 
 export function AdminPortal() {
   const { user, logout } = useAuth();
-  const [tab, setTab] = useState<'guidelines' | 'versions' | 'users' | 'support'>('guidelines');
+  const [tab, setTab] = useState<'guidelines' | 'versions' | 'users' | 'support' | 'submissions'>('guidelines');
   const [clauses, setClauses] = useState<GuidelineClause[]>([]);
   const [versions, setVersions] = useState<PolicyVersionItem[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [submissions, setSubmissions] = useState<UnderwriterSubmission[]>([]);
+  const [adminNotesBySub, setAdminNotesBySub] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<GuidelineClause | null>(null);
   const [editingParams, setEditingParams] = useState<Record<string, string>>({});
@@ -87,16 +97,39 @@ export function AdminPortal() {
   const loadData = async () => {
     setErrorMsg(null);
     try {
-      const [gList, uList, pList] = await Promise.all([
+      const [gList, uList, pList, sList] = await Promise.all([
         apiClient.listGuidelines(),
         apiClient.listUsers(),
         apiClient.listPolicyVersions(),
+        apiClient.listAdminSubmissions().catch(() => []),
       ]);
       setClauses(gList);
       setUsers(uList);
       setVersions(pList);
+      setSubmissions(sList);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin portal data');
+    }
+  };
+
+  const handleReviewSubmission = async (
+    subId: string,
+    status: 'ADMIN_APPROVED' | 'ADMIN_RETURNED'
+  ) => {
+    setSaving(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const updated = await apiClient.reviewAdminSubmission(subId, {
+        status,
+        admin_notes: (adminNotesBySub[subId] || '').trim(),
+      });
+      setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setStatusMsg(`Submission for ${updated.client_name} marked ${status.replace('_', ' ')}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update submission status');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -253,7 +286,9 @@ export function AdminPortal() {
         ? 'Policy Versions'
         : tab === 'support'
           ? 'Support Tickets'
-          : 'Users & Audits';
+          : tab === 'submissions'
+            ? 'Submissions Queue'
+            : 'Users & Audits';
 
   return (
     <div
@@ -413,6 +448,27 @@ export function AdminPortal() {
                   </div>
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('submissions')}
+                className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  tab === 'submissions'
+                    ? 'bg-[#1B1B21] text-[#F4F4F5]'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {tab === 'submissions' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <Send className={`w-4 h-4 shrink-0 ${tab === 'submissions' ? 'text-[#22C55E]' : 'text-[#A1A1AA]'}`} />
+                {!sidebarCollapsed && (
+                  <div>
+                    <div className="text-xs font-semibold">Submissions Queue</div>
+                    <div className="text-[10px] font-mono text-[#71717A]">{submissions.length} files</div>
+                  </div>
+                )}
+              </button>
             </nav>
           </div>
 
@@ -546,6 +602,17 @@ export function AdminPortal() {
             >
               <Users className="w-3.5 h-3.5 text-[#22C55E]" /> Users &amp; Audits ({users.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('submissions')}
+              className={`px-3.5 py-1.5 rounded-md text-xs font-display font-semibold flex items-center gap-1.5 transition ${
+                tab === 'submissions'
+                  ? 'bg-[#09090B] text-[#F4F4F5] border border-[#2F2F38] shadow-sm'
+                  : 'text-[#8E8E98] hover:text-[#F4F4F5]'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5 text-[#3B82F6]" /> Submissions Queue ({submissions.length})
+            </button>
           </div>
 
           {statusMsg && (
@@ -659,6 +726,109 @@ export function AdminPortal() {
 
           {tab === 'support' && (
             <SupportCenter isAdmin={true} />
+          )}
+
+          {tab === 'submissions' && (
+            <div className="bg-[#121216] border border-[#232329] rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#232329] bg-[#141418] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Send className="w-4 h-4 text-[#22C55E]" />
+                  <h2 className="text-sm font-display font-semibold text-[#F4F4F5]">
+                    Underwriter File Submissions ({submissions.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadData()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs text-[#A1A1AA]"
+                >
+                  <RefreshCw className="w-3 h-3" /> Refresh
+                </button>
+              </div>
+
+              {submissions.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#71717A]">
+                  No underwriter submissions yet. Files submitted via &quot;Submit to Admin&quot; appear here.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#232329]">
+                  {submissions.map((sub) => (
+                    <div key={sub.id} className="p-5 space-y-3 hover:bg-[#18181D] transition">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-[#F4F4F5]">
+                              {sub.client_name}
+                            </span>
+                            {sub.recommended_irdai_product && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#1C1C22] border border-[#2A2A32] text-[#D4D4D8]">
+                                {sub.recommended_irdai_product} · {sub.overall_risk_tier || 'Assessed'}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#2A1517] border border-[#4A2024] text-[#FF6B6B]">
+                              {sub.decision.replace(/_/g, ' ')}
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                                sub.status === 'ADMIN_APPROVED'
+                                  ? 'bg-emerald-500/15 border-emerald-500/30 text-[#22C55E]'
+                                  : sub.status === 'ADMIN_RETURNED'
+                                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                                    : 'bg-[#F5A623]/15 border-[#F5A623]/30 text-[#F5A623]'
+                              }`}
+                            >
+                              {sub.status}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#71717A]">
+                            Submitted by <span className="text-[#A1A1AA]">{sub.underwriter_name}</span> ({sub.underwriter_email}) ·{' '}
+                            {new Date(sub.submitted_at).toLocaleString()}
+                          </div>
+                          {sub.remarks && (
+                            <p className="text-xs text-[#D4D4D8] bg-[#0B0B0D] border border-[#232329] rounded-lg p-2.5 mt-1">
+                              {sub.remarks}
+                            </p>
+                          )}
+                          {sub.admin_notes && (
+                            <p className="text-[11px] text-[#22C55E] font-mono">
+                              Admin Note ({sub.reviewed_by}): {sub.admin_notes}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={adminNotesBySub[sub.id] ?? ''}
+                          onChange={(e) =>
+                            setAdminNotesBySub((prev) => ({ ...prev, [sub.id]: e.target.value }))
+                          }
+                          placeholder="Optional Admin review notes..."
+                          className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[#0B0B0D] border border-[#2A2A32] focus:border-[#E84C3D] focus:outline-none text-xs text-[#F4F4F5]"
+                        />
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleReviewSubmission(sub.id, 'ADMIN_APPROVED')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#22C55E] hover:brightness-110 text-[#0B0B0D] text-xs font-bold transition disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleReviewSubmission(sub.id, 'ADMIN_RETURNED')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2A1517] hover:bg-[#3A1B1E] border border-[#4A2024] text-[#FF6B6B] text-xs font-semibold transition disabled:opacity-50"
+                        >
+                          Return
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {tab === 'users' && (
