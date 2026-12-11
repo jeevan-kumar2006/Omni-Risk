@@ -171,18 +171,78 @@ select option {
   color: #F4F4F5;
 }
 
-/* Print-friendly light overrides for Risk Scorecard */
-@media print {
-  body {
-    background: #ffffff !important;
-    color: #0f172a !important;
+/* Lightweight GPU-Composited Graph & Progress Animations (Zero external libraries) */
+@keyframes omniBarGrowY {
+  0% {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes omniBarGrowX {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-bar-y {
+    transform-origin: bottom;
+    will-change: transform, opacity;
+    animation: omniBarGrowY 500ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
-  .print-reset,
-  .print-reset * {
+  .animate-bar-x {
+    transform-origin: left;
+    will-change: transform, opacity;
+    animation: omniBarGrowX 550ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .animate-ring-progress {
+    transition: stroke-dashoffset 700ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bar-y,
+  .animate-bar-x,
+  .animate-ring-progress {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Print-friendly light overrides for Risk Scorecard & Reports */
+@media print {
+  html,
+  body,
+  main,
+  section,
+  article,
+  div {
     background-color: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
-    border-color: #cbd5e1 !important;
     box-shadow: none !important;
+  }
+
+  aside,
+  header,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  * {
+    border-color: #cbd5e1 !important;
+    text-shadow: none !important;
   }
 }

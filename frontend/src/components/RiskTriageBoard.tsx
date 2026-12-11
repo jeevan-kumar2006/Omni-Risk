@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
@@ -23,6 +24,13 @@ import type {
   IndianRiskBrief,
   RuleEvaluation,
 } from '../types/omniRisk';
+import {
+  mapRiskTierToPriority,
+  mapRuleEvaluationToPriority,
+  REGULATORY_BASIS_LABEL,
+  REGULATORY_BASIS_TOOLTIP,
+  sortClientsByApprovalPriority,
+} from '../utils/priorityTiers';
 
 interface RiskTriageBoardProps {
   clients: ClientSummary[];
@@ -76,10 +84,20 @@ export function RiskTriageBoard({
   const [updatingCondId, setUpdatingCondId] = useState<string | null>(null);
   const [condError, setCondError] = useState<string | null>(null);
 
+  const sortedClients = useMemo(
+    () => sortClientsByApprovalPriority(clients),
+    [clients]
+  );
+
   const clientIndex = useMemo(() => {
-    const idx = clients.findIndex((c) => c.id === clientDetail.id);
+    const idx = sortedClients.findIndex((c) => c.id === clientDetail.id);
     return idx >= 0 ? idx + 1 : 1;
-  }, [clients, clientDetail.id]);
+  }, [sortedClients, clientDetail.id]);
+
+  const verdictPriority = useMemo(
+    () => mapRiskTierToPriority(brief?.overall_risk_tier ?? null),
+    [brief?.overall_risk_tier]
+  );
 
   const step1Json = clientDetail.steps['1']?.extracted_json as Record<string, unknown> | undefined;
   const gstin = typeof step1Json?.gstin === 'string' && step1Json.gstin ? step1Json.gstin : null;
@@ -295,13 +313,17 @@ export function RiskTriageBoard({
           <select
             value={clientDetail.id}
             onChange={(e) => onSelectClient(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] text-xs text-[#F4F4F5] focus:border-[#E84C3D] focus:outline-none max-w-[220px]"
+            className="px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] text-xs text-[#F4F4F5] focus:border-[#E84C3D] focus:outline-none max-w-[260px]"
           >
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.display_name}
-              </option>
-            ))}
+            {sortedClients.map((c) => {
+              const p = mapRiskTierToPriority(c.latest_risk_tier);
+              return (
+                <option key={c.id} value={c.id}>
+                  {p ? `[${p.code}] ` : '[--] '}
+                  {c.display_name}
+                </option>
+              );
+            })}
           </select>
 
           <div className="inline-flex items-center gap-1 bg-[#141418] border border-[#232329] rounded-lg p-0.5">
@@ -411,6 +433,16 @@ export function RiskTriageBoard({
                 {brief ? `${brief.overall_risk_tier.toUpperCase()} RISK` : 'UNASSESSED'}
               </div>
 
+              {verdictPriority && (
+                <span
+                  title={verdictPriority.approvalPriority}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-mono font-semibold ${verdictPriority.badgeClass}`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${verdictPriority.dotClass}`} />
+                  {verdictPriority.label}
+                </span>
+              )}
+
               <div className="px-3 py-2 rounded-lg bg-[#16161B] border border-[#2A2A32] text-xs font-mono text-[#D4D4D8]">
                 Deductible: <span className="text-[#F4F4F5] font-semibold">{formatInr(brief?.applicable_deductible_inr)}</span>
               </div>
@@ -426,6 +458,14 @@ export function RiskTriageBoard({
                   {(latencyMs / 1000).toFixed(2)}s {slaHealthy ? 'SLA OK' : '>20s'}
                 </div>
               )}
+
+              <span
+                title={REGULATORY_BASIS_TOOLTIP}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#16161B] border border-[#2A2A32] text-[10px] font-mono text-[#A1A1AA]"
+              >
+                <ShieldCheck className="w-3 h-3 text-[#22C55E]" />
+                {REGULATORY_BASIS_LABEL}
+              </span>
             </div>
           </div>
 
@@ -434,35 +474,38 @@ export function RiskTriageBoard({
             <div className="flex items-center justify-between text-[11px] font-mono text-[#71717A]">
               <span>RULE OUTCOME SPECTRUM ({evaluations.length} CLAUSES)</span>
               <div className="flex items-center gap-3">
-                <span className="text-[#22C55E]">{outcomeCounts.pass} PASS</span>
-                <span className="text-[#F5A623]">{outcomeCounts.warn} CONDITIONAL</span>
-                <span className="text-[#E84C3D]">{outcomeCounts.breach} BREACH</span>
+                <span className="text-[#22C55E]">{outcomeCounts.pass} PASS (P3)</span>
+                <span className="text-[#F5A623]">{outcomeCounts.warn} CONDITIONAL (P2)</span>
+                <span className="text-[#E84C3D]">{outcomeCounts.breach} BREACH (P1/P2)</span>
               </div>
             </div>
-            <div className="h-3.5 rounded-lg bg-[#1B1B21] border border-[#26262C] overflow-hidden flex gap-0.5 p-0.5">
+            <div
+              key={`${clientDetail.id}-${brief?.assessment_id ?? 'none'}`}
+              className="h-3.5 rounded-lg bg-[#1B1B21] border border-[#26262C] overflow-hidden flex gap-0.5 p-0.5"
+            >
               {evaluations.length === 0 ? (
                 <div className="w-full h-full rounded bg-[#232329]" />
               ) : (
                 <>
                   {outcomeCounts.pass > 0 && (
                     <div
-                      className="h-full rounded-sm bg-[#22C55E] transition-all duration-300"
-                      style={{ width: `${outcomeCounts.passPct}%` }}
-                      title={`Pass: ${outcomeCounts.pass}`}
+                      className="h-full rounded-sm bg-[#22C55E] animate-bar-x"
+                      style={{ width: `${outcomeCounts.passPct}%`, animationDelay: '0ms' }}
+                      title={`Pass (P3 Advisory): ${outcomeCounts.pass}`}
                     />
                   )}
                   {outcomeCounts.warn > 0 && (
                     <div
-                      className="h-full rounded-sm bg-[#F5A623] transition-all duration-300"
-                      style={{ width: `${outcomeCounts.warnPct}%` }}
-                      title={`Conditional / Unknown: ${outcomeCounts.warn}`}
+                      className="h-full rounded-sm bg-[#F5A623] animate-bar-x"
+                      style={{ width: `${outcomeCounts.warnPct}%`, animationDelay: '60ms' }}
+                      title={`Conditional / Unknown (P2): ${outcomeCounts.warn}`}
                     />
                   )}
                   {outcomeCounts.breach > 0 && (
                     <div
-                      className="h-full rounded-sm bg-[#E84C3D] transition-all duration-300"
-                      style={{ width: `${outcomeCounts.breachPct}%` }}
-                      title={`Breach: ${outcomeCounts.breach}`}
+                      className="h-full rounded-sm bg-[#E84C3D] animate-bar-x"
+                      style={{ width: `${outcomeCounts.breachPct}%`, animationDelay: '120ms' }}
+                      title={`Breach (P1/P2): ${outcomeCounts.breach}`}
                     />
                   )}
                 </>
@@ -557,6 +600,28 @@ export function RiskTriageBoard({
 
             {/* Structured Key-Value Boxes */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {(() => {
+                const rulePriority = mapRuleEvaluationToPriority(selectedRule);
+                return (
+                  <div className="bg-[#0B0B0D] border border-[#232329] rounded-lg p-3">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#71717A]">
+                      PRIORITY TIER
+                    </div>
+                    <div className="mt-1">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${rulePriority.badgeClass}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${rulePriority.dotClass}`} />
+                        {rulePriority.label}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[#71717A] mt-1">
+                      {rulePriority.approvalPriority}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="bg-[#0B0B0D] border border-[#232329] rounded-lg p-3">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-[#71717A]">
                   RULE STATUS
@@ -593,15 +658,6 @@ export function RiskTriageBoard({
                 </div>
                 <div className="mt-1 text-xs font-mono text-[#D4D4D8] break-words">
                   {selectedRule.policy_limit || 'See manual clause'}
-                </div>
-              </div>
-
-              <div className="bg-[#0B0B0D] border border-[#232329] rounded-lg p-3">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-[#71717A]">
-                  DEDUCTIBLE IMPACT
-                </div>
-                <div className="mt-1 text-xs font-mono text-[#F4F4F5]">
-                  {formatInr(brief?.applicable_deductible_inr)}
                 </div>
               </div>
             </div>

@@ -73,7 +73,7 @@ export function ProjectsOverview({
               <span className="text-[#F4F4F5] font-semibold">{pendingCount}</span> clients to
               assess · <span className="text-[#F4F4F5] font-semibold">{totalCount}</span> total
               clients · <span className="text-[#F4F4F5] font-semibold">{activeRules}</span> active
-              rules
+              clauses
             </div>
 
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F5] group-hover:text-[#FF6B6B] transition">

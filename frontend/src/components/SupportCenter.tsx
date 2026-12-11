@@ -189,8 +189,8 @@ export function SupportCenter({
             </h1>
             <p className="text-sm text-[#A1A1AA] mt-1">
               {isAdmin
-                ? 'Review, reply to, and resolve guideline exceptions or manual override escalations raised by underwriters.'
-                : 'Raise an escalation ticket directly to Admins for complex underwriting doubts, guideline exceptions, or manual overrides.'}
+                ? 'Review, reply to, and resolve P2 conditional exceptions or manual override escalations raised by underwriters.'
+                : 'Raise an escalation ticket directly to Admins for complex underwriting doubts, P2 conditional exceptions, or guideline clarifications.'}
             </p>
           </div>
 
@@ -223,7 +223,7 @@ export function SupportCenter({
               </div>
               <div>
                 <div className="text-sm font-semibold text-[#F4F4F5]">
-                  Stuck on a guideline? Check the Policy Evidence Assistant first.
+                  Stuck on a clause? Check the Policy Evidence Assistant first.
                 </div>
                 <div className="text-xs text-[#A1A1AA] mt-0.5">
                   Search all 19 IRDAI &amp; NBC underwriting clauses instantly — no waiting for an

@@ -99,4 +99,17 @@ All metrics below were measured reproducibly using `backend/scripts/run_evaluati
    **A:** Live hosted LLM APIs experience occasional `503 UNAVAILABLE` spikes. `llm_client.py` automatically fails over from `gemini-3.8-flash` to Groq `openai/gpt-oss-120b` using balanced-brace JSON extraction + Pydantic validation, while LangSmith traces retrieval spans, token usage, latency, and fallback events for observability.
 
 10. **Q: Is the database production-ready, and how are schema changes managed?**  
-    **A:** Yes. Schema evolution is managed by **Alembic** (`backend/alembic/versions/0001_initial_schema.py` → `0002_phase6_hardening.py`) with `render_as_batch=True` for SQLite WAL mode (`busy_timeout=5000`) and direct compatibility with `DATABASE_URL=postgresql+psycopg://...` for horizontal scaling.
+    **A:** Yes. Schema evolution is managed by **Alembic** (`backend/alembic/versions/0001_initial_schema.py` → `0002_phase6_hardening.py` → `0003_support_tickets.py`) with `render_as_batch=True` for SQLite WAL mode (`busy_timeout=5000`) and direct compatibility with `DATABASE_URL=postgresql+psycopg://...` for horizontal scaling.
+
+---
+
+## 4. Anti-Bias Priority Tiering & Indian Regulatory Basis
+
+To prevent unfair blanket rejections when a client meets most fire/structural norms while strictly blocking catastrophic or legally non-compliant risks, the workbench maps deterministic verdicts and clause severities into **3 explicit Priority Tiers** (`frontend/src/utils/priorityTiers.ts`):
+
+| Priority Tier | Mapped Risk / Rule Outcome | Approval Priority | Indian Regulatory Basis |
+| :--- | :--- | :--- | :--- |
+| **`P1 · Knockout`** | `Decline` / Critical breach (e.g., missing legal valuation/occupancy records, Group J hazardous storage in High STFI floodplain without sprinklers) | Lowest Priority / Hold | IRDAI SFSP / BLUS Mandatory Exclusions, NBC 2016 Part 4 Group J |
+| **`P2 · Conditional`** | `Moderate` or `High` / Major or Warning breach / `UNKNOWN` / `INSUFFICIENT_EVIDENCE` (e.g., aging roof, expiring Fire NOC, moderate underinsurance) | Medium Priority (Conditionally Bindable via `BindingCondition` warranties) | IRDAI BSUS/BLUS Valuation Clause, State Fire NOC, CEA Safety Audits, BIS IS 1893 |
+| **`P3 · Advisory`** | `Low` / `PASS` / `NOT_APPLICABLE` | High Approval Priority | Compliant across IRDAI · NBC 2016 · BIS IS 1893 · CEA |
+

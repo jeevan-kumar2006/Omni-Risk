@@ -49,8 +49,10 @@ import { RiskTriageBoard } from '../components/RiskTriageBoard';
 import { RuleEvaluationPage } from '../components/RuleEvaluationPage';
 import { SupportCenter } from '../components/SupportCenter';
 import { UnderwriterProfilePage } from '../components/UnderwriterProfilePage';
+import { WalletIncentivesPage } from '../components/WalletIncentivesPage';
 import { useAuth } from '../context/AuthContext';
 import type { AnalyticsSummary, ClientDetail, ClientSummary, IndianRiskBrief } from '../types/omniRisk';
+import { mapRiskTierToPriority, sortClientsByApprovalPriority } from '../utils/priorityTiers';
 
 const TIER_PILL: Record<string, string> = {
   Low: 'bg-emerald-500/15 text-[#22C55E] border-emerald-500/30',
@@ -167,7 +169,7 @@ export function UnderwriterWorkbench() {
 
   const filteredClients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return clients.filter((c) => {
+    const matched = clients.filter((c) => {
       const matchesQuery =
         !q ||
         c.display_name.toLowerCase().includes(q) ||
@@ -176,6 +178,7 @@ export function UnderwriterWorkbench() {
       const matchesTier = tierFilter === 'ALL' || c.latest_risk_tier === tierFilter;
       return matchesQuery && matchesTier;
     });
+    return sortClientsByApprovalPriority(matched);
   }, [clients, searchQuery, tierFilter]);
 
   const activeClientSummary = useMemo(
@@ -311,7 +314,8 @@ export function UnderwriterWorkbench() {
     navSection === 'projects' ||
     navSection === 'support' ||
     navSection === 'rule_eval' ||
-    navSection === 'profile';
+    navSection === 'profile' ||
+    navSection === 'wallet';
 
   const isRiskTriageActive = navSection === 'triage' && (activeTab === 'scorecard' || activeTab === 'onboarding');
 
@@ -467,6 +471,7 @@ export function UnderwriterWorkbench() {
                     ) : (
                       filteredClients.map((c) => {
                         const isSelected = c.id === selectedId;
+                        const prio = mapRiskTierToPriority(c.latest_risk_tier);
                         return (
                           <div
                             key={c.id}
@@ -481,7 +486,17 @@ export function UnderwriterWorkbench() {
                             }`}
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="truncate font-medium">{c.display_name}</div>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="truncate font-medium">{c.display_name}</span>
+                                {prio && (
+                                  <span
+                                    title={prio.approvalPriority}
+                                    className={`px-1 py-0.2 rounded text-[9px] font-mono border shrink-0 ${prio.badgeClass}`}
+                                  >
+                                    {prio.code}
+                                  </span>
+                                )}
+                              </div>
                               <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#71717A]">
                                 <span>{c.completed_steps}/4</span>
                                 {c.latest_irdai_product && <span>· {c.latest_irdai_product}</span>}
@@ -1059,52 +1074,8 @@ export function UnderwriterWorkbench() {
             </div>
           )}
 
-          {/* Dedicated Wallet Placeholder View */}
-          {navSection === 'wallet' && (
-            <div className="bg-[#121216] border border-[#232329] rounded-xl p-6 space-y-5">
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#2A1517] border border-[#4A2024] flex items-center justify-center">
-                    <Wallet className="w-5 h-5 text-[#E84C3D]" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-display font-bold text-[#F4F4F5]">Commission Wallet</h2>
-                    <p className="text-xs text-[#71717A]">
-                      Static commission &amp; milestone placeholder — live payout settlement will connect later.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNavSection('triage')}
-                  className="px-3 py-1.5 rounded-lg bg-[#16161B] border border-[#2A2A32] hover:bg-[#1E1E25] text-xs font-display font-medium text-[#E4E4E7]"
-                >
-                  Back to Risk Triage
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="p-4 rounded-xl bg-[#141418] border border-[#26262C]">
-                  <div className="text-[11px] font-display font-medium uppercase tracking-wider text-[#71717A]">
-                    Wallet Balance
-                  </div>
-                  <div className="text-2xl font-display font-bold tabular-nums text-[#F4F4F5] mt-1">₹0</div>
-                </div>
-                <div className="p-4 rounded-xl bg-[#141418] border border-[#26262C]">
-                  <div className="text-[11px] font-display font-medium uppercase tracking-wider text-[#71717A]">
-                    Earned Total
-                  </div>
-                  <div className="text-2xl font-display font-bold tabular-nums text-[#22C55E] mt-1">₹0</div>
-                </div>
-                <div className="p-4 rounded-xl bg-[#141418] border border-[#26262C]">
-                  <div className="text-[11px] font-display font-medium uppercase tracking-wider text-[#71717A]">
-                    Bonus Rewards
-                  </div>
-                  <div className="text-2xl font-display font-bold tabular-nums text-[#F5A623] mt-1">+₹0</div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* Dedicated Wallet & Performance Incentives View (Hardcoded ₹0, Zero Deductions) */}
+          {navSection === 'wallet' && <WalletIncentivesPage />}
 
           {/* Dedicated Portfolio Overview View */}
           {navSection === 'portfolio' && (
@@ -1438,6 +1409,7 @@ export function UnderwriterWorkbench() {
                     </span>
                     {filteredClients.map((c) => {
                       const active = c.id === selectedId;
+                      const prio = mapRiskTierToPriority(c.latest_risk_tier);
                       return (
                         <button
                           key={c.id}
@@ -1449,6 +1421,14 @@ export function UnderwriterWorkbench() {
                               : 'bg-[#16161B] border-[#2A2A32] text-[#A1A1AA] hover:text-[#F4F4F5] hover:border-[#3A3A44]'
                           }`}
                         >
+                          {prio && (
+                            <span
+                              title={prio.approvalPriority}
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${prio.badgeClass}`}
+                            >
+                              {prio.code}
+                            </span>
+                          )}
                           <span className="font-medium">{c.display_name}</span>
                           {c.latest_risk_tier && (
                             <span

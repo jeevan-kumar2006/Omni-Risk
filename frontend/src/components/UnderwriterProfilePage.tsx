@@ -27,8 +27,14 @@ export function UnderwriterProfilePage({
   const [loading, setLoading] = useState(!initialAnalytics);
   const [hoveredAssessIdx, setHoveredAssessIdx] = useState<number | null>(null);
   const [hoveredUpdateIdx, setHoveredUpdateIdx] = useState<number | null>(null);
+  const [ringMounted, setRingMounted] = useState(false);
 
   const rangeDays = rangeMode === 'week' ? 7 : rangeMode === 'month' ? 30 : customDays;
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setRingMounted(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
 
   const loadAnalytics = async (days: number) => {
     setLoading(true);
@@ -55,10 +61,11 @@ export function UnderwriterProfilePage({
       ? Math.round((analytics.assessed_clients / analytics.total_clients) * 100)
       : 0;
 
-  // SVG circular ring math
+  // SVG circular ring math (animated from full circumference -> target on mount)
   const radius = 18;
   const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (completionPct / 100) * circumference;
+  const targetOffset = circumference - (completionPct / 100) * circumference;
+  const strokeDashoffset = ringMounted ? targetOffset : circumference;
 
   const series = analytics?.daily_activity ?? [];
   const maxAssess = Math.max(1, ...series.map((d) => d.assessments_run));
@@ -157,7 +164,7 @@ export function UnderwriterProfilePage({
                 strokeLinecap="round"
                 strokeDasharray={circumference}
                 strokeDashoffset={strokeDashoffset}
-                className="transition-all duration-500"
+                className="animate-ring-progress"
               />
             </svg>
           </div>
@@ -173,7 +180,7 @@ export function UnderwriterProfilePage({
               <AlertTriangle className="w-4 h-4" />
             </div>
             <span className="text-sm font-display font-semibold text-[#F4F4F5]">
-              Pending Reviews &amp; Alerts
+              Pending Reviews / P1 Alerts
             </span>
           </div>
 
@@ -182,13 +189,13 @@ export function UnderwriterProfilePage({
               {analytics?.pending_reviews_count ?? 0}
             </div>
             <div className="text-xs text-[#71717A] mt-1">
-              Unassessed clients + High/Decline risk escalations
+              Unassessed clients + P1/P2 high-risk escalations
             </div>
           </div>
 
           <div className="h-1.5 rounded-full bg-[#1C1C22] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#E84C3D]"
+              className="h-full rounded-full bg-[#E84C3D] animate-bar-x"
               style={{
                 width: `${
                   analytics && analytics.total_clients > 0
@@ -198,6 +205,7 @@ export function UnderwriterProfilePage({
                       )
                     : 0
                 }%`,
+                animationDelay: '0ms',
               }}
             />
           </div>
@@ -225,8 +233,8 @@ export function UnderwriterProfilePage({
 
           <div className="h-1.5 rounded-full bg-[#1C1C22] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#3B82F6]"
-              style={{ width: `${Math.min(100, assessmentPipelinePct)}%` }}
+              className="h-full rounded-full bg-[#3B82F6] animate-bar-x"
+              style={{ width: `${Math.min(100, assessmentPipelinePct)}%`, animationDelay: '60ms' }}
             />
           </div>
         </div>
@@ -256,8 +264,8 @@ export function UnderwriterProfilePage({
               </div>
               <div className="h-2.5 rounded-full bg-[#1C1C22] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#E84C3D] transition-all duration-300"
-                  style={{ width: `${onboardingPct}%` }}
+                  className="h-full rounded-full bg-[#E84C3D] animate-bar-x"
+                  style={{ width: `${onboardingPct}%`, animationDelay: '60ms' }}
                 />
               </div>
             </div>
@@ -274,8 +282,8 @@ export function UnderwriterProfilePage({
               </div>
               <div className="h-2.5 rounded-full bg-[#1C1C22] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#3B82F6] transition-all duration-300"
-                  style={{ width: `${assessmentPipelinePct}%` }}
+                  className="h-full rounded-full bg-[#3B82F6] animate-bar-x"
+                  style={{ width: `${assessmentPipelinePct}%`, animationDelay: '120ms' }}
                 />
               </div>
             </div>
@@ -359,7 +367,7 @@ export function UnderwriterProfilePage({
                 const showLabel = series.length <= 10 || idx % Math.ceil(series.length / 7) === 0;
                 return (
                   <div
-                    key={pt.date}
+                    key={`${rangeMode}-${customDays}-${pt.date}`}
                     onMouseEnter={() => setHoveredAssessIdx(idx)}
                     onMouseLeave={() => setHoveredAssessIdx(null)}
                     className="flex-1 h-full flex flex-col items-center justify-end relative group"
@@ -370,12 +378,15 @@ export function UnderwriterProfilePage({
                       </div>
                     )}
                     <div
-                      className={`w-full rounded-t-md transition-all duration-200 ${
+                      className={`w-full rounded-t-md animate-bar-y transition-colors duration-150 ${
                         pt.assessments_run > 0
-                          ? 'bg-[#3B82F6] group-hover:bg-[#60A5FA]'
+                          ? 'bg-[#3B82F6] group-hover:bg-[#60A5FA] group-hover:brightness-110'
                           : 'bg-[#1C1C22]'
                       }`}
-                      style={{ height: `${heightPct}%` }}
+                      style={{
+                        height: `${heightPct}%`,
+                        animationDelay: `${idx * 45}ms`,
+                      }}
                     />
                     <span className="text-[10px] font-mono text-[#71717A] mt-2 h-3.5 truncate">
                       {showLabel ? pt.label : ''}
@@ -409,7 +420,7 @@ export function UnderwriterProfilePage({
                 const showLabel = series.length <= 10 || idx % Math.ceil(series.length / 7) === 0;
                 return (
                   <div
-                    key={pt.date}
+                    key={`${rangeMode}-${customDays}-upd-${pt.date}`}
                     onMouseEnter={() => setHoveredUpdateIdx(idx)}
                     onMouseLeave={() => setHoveredUpdateIdx(null)}
                     className="flex-1 h-full flex flex-col items-center justify-end relative group"
@@ -420,12 +431,15 @@ export function UnderwriterProfilePage({
                       </div>
                     )}
                     <div
-                      className={`w-full rounded-t-md transition-all duration-200 ${
+                      className={`w-full rounded-t-md animate-bar-y transition-colors duration-150 ${
                         pt.updates_count > 0
-                          ? 'bg-[#3B82F6] group-hover:bg-[#E84C3D]'
+                          ? 'bg-[#E84C3D] group-hover:bg-[#FF5A4E] group-hover:brightness-110'
                           : 'bg-[#1C1C22]'
                       }`}
-                      style={{ height: `${heightPct}%` }}
+                      style={{
+                        height: `${heightPct}%`,
+                        animationDelay: `${idx * 45}ms`,
+                      }}
                     />
                     <span className="text-[10px] font-mono text-[#71717A] mt-2 h-3.5 truncate">
                       {showLabel ? pt.label : ''}

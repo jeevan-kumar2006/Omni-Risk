@@ -6,9 +6,15 @@ import {
   Download,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { AnalyticsSummary, ClientSummary } from '../types/omniRisk';
+import {
+  mapSeverityToPriority,
+  REGULATORY_BASIS_LABEL,
+  REGULATORY_BASIS_TOOLTIP,
+} from '../utils/priorityTiers';
 
 interface RuleEvaluationPageProps {
   clients: ClientSummary[];
@@ -80,13 +86,20 @@ export function RuleEvaluationPage({
             Rule Evaluation
           </h1>
           <p className="text-sm text-[#A1A1AA] mt-1 max-w-2xl">
-            How your portfolio&apos;s commercial P&amp;C submissions scored against the{' '}
-            {analytics?.active_rules_count ?? 19} Indian underwriting clauses — pass vs breach
-            rate, top triggered rules, and bindability.
+            How submissions scored against the {analytics?.active_rules_count ?? 19} Indian
+            underwriting clauses — pass vs conditional vs breach mix, top triggered rules, and
+            bindability.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span
+            title={REGULATORY_BASIS_TOOLTIP}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#141418] border border-[#232329] text-[11px] font-mono text-[#A1A1AA]"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
+            {REGULATORY_BASIS_LABEL}
+          </span>
           <select
             value={selectedClientId}
             onChange={(e) => setSelectedClientId(e.target.value)}
@@ -121,12 +134,12 @@ export function RuleEvaluationPage({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#141418] border border-[#232329] rounded-xl p-5">
           <div className="text-[11px] font-mono uppercase tracking-wider text-[#71717A]">
-            CLIENTS / RUNS AUDITED
+            ASSESSMENTS AUDITED
           </div>
           <div className="text-3xl font-display font-bold text-[#F4F4F5] mt-2 tabular-nums">
             {analytics?.runs_audited ?? 0}
           </div>
-          <div className="text-xs text-[#71717A] mt-1">finalized assessments</div>
+          <div className="text-xs text-[#71717A] mt-1">finalized runs</div>
         </div>
 
         <div className="bg-[#141418] border border-[#232329] rounded-xl p-5">
@@ -171,19 +184,19 @@ export function RuleEvaluationPage({
             <h2 className="text-sm font-display font-semibold text-[#F4F4F5]">Outcome mix</h2>
           </div>
 
-          <div className="space-y-4">
+          <div key={selectedClientId || 'all'} className="space-y-4">
             {/* Pass */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#D4D4D8]">Pass (Compliant)</span>
+                <span className="text-[#D4D4D8]">Pass (P3 Clean)</span>
                 <span className="font-mono text-[#A1A1AA] tabular-nums">
                   {analytics?.outcome_pass_count ?? 0} · {analytics?.outcome_pass_pct ?? 0}%
                 </span>
               </div>
               <div className="h-2 rounded-full bg-[#1C1C22] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#22C55E] transition-all duration-300"
-                  style={{ width: `${analytics?.outcome_pass_pct ?? 0}%` }}
+                  className="h-full rounded-full bg-[#22C55E] animate-bar-x"
+                  style={{ width: `${analytics?.outcome_pass_pct ?? 0}%`, animationDelay: '0ms' }}
                 />
               </div>
             </div>
@@ -191,7 +204,7 @@ export function RuleEvaluationPage({
             {/* Conditional / Unknown */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#D4D4D8]">Conditional / Unknown</span>
+                <span className="text-[#D4D4D8]">Conditional / Unknown (P2)</span>
                 <span className="font-mono text-[#A1A1AA] tabular-nums">
                   {analytics?.outcome_conditional_count ?? 0} ·{' '}
                   {analytics?.outcome_conditional_pct ?? 0}%
@@ -199,8 +212,8 @@ export function RuleEvaluationPage({
               </div>
               <div className="h-2 rounded-full bg-[#1C1C22] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#F5A623] transition-all duration-300"
-                  style={{ width: `${analytics?.outcome_conditional_pct ?? 0}%` }}
+                  className="h-full rounded-full bg-[#F5A623] animate-bar-x"
+                  style={{ width: `${analytics?.outcome_conditional_pct ?? 0}%`, animationDelay: '60ms' }}
                 />
               </div>
             </div>
@@ -208,15 +221,15 @@ export function RuleEvaluationPage({
             {/* Breaches */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#D4D4D8]">Guideline Breaches</span>
+                <span className="text-[#D4D4D8]">Guideline Breaches (P1/Major)</span>
                 <span className="font-mono text-[#A1A1AA] tabular-nums">
                   {analytics?.outcome_breach_count ?? 0} · {analytics?.outcome_breach_pct ?? 0}%
                 </span>
               </div>
               <div className="h-2 rounded-full bg-[#1C1C22] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#E84C3D] transition-all duration-300"
-                  style={{ width: `${analytics?.outcome_breach_pct ?? 0}%` }}
+                  className="h-full rounded-full bg-[#E84C3D] animate-bar-x"
+                  style={{ width: `${analytics?.outcome_breach_pct ?? 0}%`, animationDelay: '120ms' }}
                 />
               </div>
             </div>
@@ -237,26 +250,37 @@ export function RuleEvaluationPage({
               No guideline breaches recorded yet. Run client assessments to populate breach rankings.
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {analytics.top_breaches.slice(0, 5).map((item) => (
-                <div key={item.clause_id} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#D4D4D8] truncate">
-                      <span className="font-mono text-[#FF6B6B] mr-1.5">{item.clause_id}</span>
-                      {item.label}
-                    </span>
-                    <span className="font-mono text-[#A1A1AA] shrink-0 tabular-nums">
-                      {item.count}
-                    </span>
+            <div key={selectedClientId || 'all-breaches'} className="space-y-2.5">
+              {analytics.top_breaches.slice(0, 5).map((item, idx) => {
+                const prio = mapSeverityToPriority(item.severity);
+                return (
+                  <div key={item.clause_id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[#D4D4D8] truncate flex items-center gap-1.5">
+                        <span
+                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${prio.badgeClass}`}
+                        >
+                          {prio.code}
+                        </span>
+                        <span className="font-mono text-[#FF6B6B]">{item.clause_id}</span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="font-mono text-[#A1A1AA] shrink-0 tabular-nums">
+                        {item.count}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#1C1C22] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#E84C3D]/80 animate-bar-x"
+                        style={{
+                          width: `${Math.max(10, (item.count / maxBreachCount) * 100)}%`,
+                          animationDelay: `${idx * 60}ms`,
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#1C1C22] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#E84C3D]/80"
-                      style={{ width: `${Math.max(10, (item.count / maxBreachCount) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -273,8 +297,8 @@ export function RuleEvaluationPage({
               {analytics ? `${analytics.bindable_rate_pct}%` : '0%'}
             </div>
             <p className="text-xs text-[#A1A1AA] mt-2 leading-relaxed">
-              Clean + conditional risks (Low &amp; Moderate tiers) — ready for underwriting
-              quotation without mandatory decline.
+              Clean + P2 conditional submissions (Low &amp; Moderate tiers) — eligible for quotation
+              without hard decline.
             </p>
           </div>
 
@@ -309,6 +333,7 @@ export function RuleEvaluationPage({
             <thead>
               <tr className="border-b border-[#232329] text-[10px] font-mono uppercase tracking-wider text-[#71717A]">
                 <th className="px-5 py-2.5">CLAUSE &amp; RULE</th>
+                <th className="px-5 py-2.5">PRIORITY</th>
                 <th className="px-5 py-2.5">SEVERITY</th>
                 <th className="px-5 py-2.5 text-right">COUNT</th>
                 <th className="px-5 py-2.5 text-right">SHARE</th>
@@ -317,18 +342,27 @@ export function RuleEvaluationPage({
             <tbody className="divide-y divide-[#232329] text-xs">
               {!analytics || analytics.top_breaches.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-6 text-center text-[#71717A]">
+                  <td colSpan={5} className="px-5 py-6 text-center text-[#71717A]">
                     No clause breaches in current scope.
                   </td>
                 </tr>
               ) : (
-                analytics.top_breaches.map((b) => (
+                analytics.top_breaches.map((b) => {
+                  const prio = mapSeverityToPriority(b.severity);
+                  return (
                   <tr key={b.clause_id} className="hover:bg-[#18181D] transition">
                     <td className="px-5 py-3">
                       <span className="font-mono font-semibold text-[#F4F4F5] mr-2">
                         {b.clause_id}
                       </span>
                       <span className="text-[#A1A1AA]">{b.label}</span>
+                    </td>
+                    <td className="px-5 py-3">
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded border ${prio.badgeClass}`}
+                      >
+                        {prio.label}
+                      </span>
                     </td>
                     <td className="px-5 py-3">
                       <span
@@ -350,7 +384,8 @@ export function RuleEvaluationPage({
                       {b.share_pct}%
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
