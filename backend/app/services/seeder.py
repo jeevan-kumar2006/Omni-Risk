@@ -167,10 +167,17 @@ def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | Non
         return stats
 
     if vs.global_count() == 0 and settings.manual_path.exists():
-        md_text = settings.manual_path.read_text(encoding="utf-8")
-        clauses = parse_manual_markdown(md_text, source_document=settings.manual_path.name)
-        stats["clauses_ingested"] = vs.ingest_clauses(clauses, reset=False)
-        logger.info("Ingested %d clauses into ChromaDB 'global_indian_pc_rules'.", stats["clauses_ingested"])
+        try:
+            md_text = settings.manual_path.read_text(encoding="utf-8")
+            clauses = parse_manual_markdown(md_text, source_document=settings.manual_path.name)
+            stats["clauses_ingested"] = vs.ingest_clauses(clauses, reset=False)
+            logger.info("Ingested %d clauses into ChromaDB 'global_indian_pc_rules'.", stats["clauses_ingested"])
+        except Exception as exc:
+            logger.error(
+                "Startup ChromaDB manual ingestion failed (%s). "
+                "Assessments will auto-retry or fall back to BM25 lexical retrieval.",
+                exc,
+            )
 
     # Embed any uploaded client steps missing from ChromaDB `client_documents`
     clients = db.query(Client).all()

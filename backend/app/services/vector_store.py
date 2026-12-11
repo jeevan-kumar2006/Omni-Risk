@@ -417,17 +417,63 @@ class DualNamespaceVectorStore:
         min_dense_score: float = 0.0,
         lexical_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Hybrid Dense + BM25 RRF retrieval (or pure BM25 when lexical_only=True, used for offline evaluation)."""
-        total = self.global_collection.count()
-        if total == 0 or not queries:
+        """Hybrid Dense + BM25 RRF retrieval (or pure BM25 when lexical_only=True or embeddings unavailable)."""
+        if not queries:
             return []
 
-        all_rows = self.global_collection.get(include=["documents", "metadatas"])
-        all_ids = all_rows.get("ids") or []
-        all_docs = all_rows.get("documents") or []
-        all_metas = all_rows.get("metadatas") or []
-        if not all_ids:
-            return []
+        total = self.global_collection.count()
+        all_ids: list[str] = []
+        all_docs: list[str] = []
+        all_metas: list[dict[str, Any]] = []
+        use_lexical_only = lexical_only
+
+        if total == 0:
+            settings = get_settings()
+            if settings.manual_path.exists():
+                md_text = settings.manual_path.read_text(encoding="utf-8")
+                parsed_clauses = parse_manual_markdown(md_text, source_document=settings.manual_path.name)
+                if settings.has_gemini_api_key and not lexical_only:
+                    try:
+                        self.ingest_clauses(parsed_clauses, reset=False)
+                        total = self.global_collection.count()
+                        logger.info(
+                            "Auto-ingested %d clauses into empty 'global_indian_pc_rules' on first query.",
+                            total,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Lazy auto-ingest into ChromaDB failed (%s); falling back to BM25 over manual.",
+                            exc,
+                        )
+                if total == 0 and parsed_clauses:
+                    logger.warning(
+                        "ChromaDB 'global_indian_pc_rules' is empty; using BM25 lexical fallback over %s.",
+                        settings.manual_path.name,
+                    )
+                    all_ids = [c["id"] for c in parsed_clauses]
+                    all_docs = [c["document"] for c in parsed_clauses]
+                    all_metas = [
+                        {
+                            "clause_id": c["clause_id"],
+                            "title": c["title"],
+                            "category": c["category"],
+                            "irdai_product_tier": c["irdai_product_tier"],
+                            "effective_date": c["effective_date"],
+                            "source_document": c["source_document"],
+                        }
+                        for c in parsed_clauses
+                    ]
+                    use_lexical_only = True
+            if total == 0 and not all_ids:
+                return []
+
+        if total > 0:
+            all_rows = self.global_collection.get(include=["documents", "metadatas"])
+            all_ids = all_rows.get("ids") or []
+            all_docs = all_rows.get("documents") or []
+            all_metas = all_rows.get("metadatas") or []
+            if not all_ids:
+                return []
 
         # Apply product-tier & effective-date eligibility filter
         eligible_indices: list[int] = []
@@ -450,14 +496,20 @@ class DualNamespaceVectorStore:
 
         bm25 = _BM25Index(elig_docs)
         dense_res: dict[str, Any] = {"ids": [], "distances": []}
-        if not lexical_only:
-            query_embeddings = self.embed_texts(queries)
-            n_results = min(max(top_k * 2, 6), total)
-            dense_res = self.global_collection.query(
-                query_embeddings=query_embeddings,
-                n_results=n_results,
-                include=["documents", "metadatas", "distances"],
-            )
+        if not use_lexical_only and total > 0:
+            try:
+                query_embeddings = self.embed_texts(queries)
+                n_results = min(max(top_k * 2, 6), total)
+                dense_res = self.global_collection.query(
+                    query_embeddings=query_embeddings,
+                    n_results=n_results,
+                    include=["documents", "metadatas", "distances"],
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Dense embedding query failed (%s); falling back to BM25 lexical retrieval.",
+                    exc,
+                )
 
         rrf_k = 10.0
         best_by_clause: dict[str, dict[str, Any]] = {}
@@ -616,13 +668,49 @@ class DualNamespaceVectorStore:
             return []
 
         n_results = min(top_k, client_total)
-        query_embeddings = self.embed_texts(queries)
-        res = self.client_collection.query(
-            query_embeddings=query_embeddings,
-            n_results=n_results,
-            where={"client_id": str(client_id)},
-            include=["documents", "metadatas", "distances"],
-        )
+        try:
+            query_embeddings = self.embed_texts(queries)
+            res = self.client_collection.query(
+                query_embeddings=query_embeddings,
+                n_results=n_results,
+                where={"client_id": str(client_id)},
+                include=["documents", "metadatas", "distances"],
+            )
+        except Exception as exc:
+            logger.warning(
+                "Client document dense query failed (%s); falling back to BM25 lexical search.",
+                exc,
+            )
+            rows = self.client_collection.get(
+                where={"client_id": str(client_id)},
+                include=["documents", "metadatas"],
+            )
+            c_ids = rows.get("ids") or []
+            c_docs = rows.get("documents") or []
+            c_metas = rows.get("metadatas") or []
+            if not c_ids:
+                return []
+            bm25 = _BM25Index(c_docs)
+            scored: dict[str, dict[str, Any]] = {}
+            for q in queries:
+                for idx, sc in enumerate(bm25.score_all(q)):
+                    if sc <= 0:
+                        continue
+                    doc_id = c_ids[idx]
+                    meta = c_metas[idx] or {}
+                    if str(meta.get("client_id")) != str(client_id):
+                        continue
+                    prev = scored.get(doc_id)
+                    if prev is None or sc > prev["score"]:
+                        scored[doc_id] = {
+                            "id": doc_id,
+                            "step_number": int(meta.get("step_number", 0)),
+                            "page_number": meta.get("page_number"),
+                            "source_document": meta.get("source_document", ""),
+                            "excerpt": c_docs[idx],
+                            "score": round(float(sc), 4),
+                        }
+            return sorted(scored.values(), key=lambda x: x["score"], reverse=True)[:max_total]
 
         best_by_id: dict[str, dict[str, Any]] = {}
         for q_idx in range(len(queries)):

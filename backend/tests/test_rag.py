@@ -137,3 +137,25 @@ def test_embed_before_delete_atomicity_and_batched_hybrid_filtering(tmp_path: Pa
     assert "CL-2.3" not in hit_ids
     assert "CL-3.3" not in hit_ids
     assert all("score" in h and "dense_score" in h and "bm25_score" in h for h in hits)
+
+
+def test_empty_chroma_falls_back_to_bm25_manual_retrieval(tmp_path: Path, monkeypatch):
+    """Fresh clone with empty ChromaDB & unavailable Gemini embeddings must still retrieve clauses via BM25."""
+    vs = DualNamespaceVectorStore(persist_dir=tmp_path / "empty_chroma")
+    assert vs.global_count() == 0
+
+    def _no_embeddings(_texts):
+        raise RuntimeError("GEMINI_API_KEY is missing or embedding API unavailable")
+
+    monkeypatch.setattr(vs, "embed_texts", _no_embeddings)
+
+    hits = vs.query_global_rules(
+        ["State Fire NOC expired CL-2.1", "non-RCC metal sheet roof age 28 years CL-4.2"],
+        top_k=3,
+        max_total=8,
+        product_tier="BLUS",
+    )
+    assert len(hits) >= 2
+    hit_ids = {h["clause_id"] for h in hits}
+    assert "CL-4.2" in hit_ids
+    assert "CL-2.1" in hit_ids
