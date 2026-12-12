@@ -161,10 +161,10 @@ interface Stat {
 }
 
 const STATS: Stat[] = [
-  { end: 4200, prefix: '₹', suffix: '+ Cr', label: 'Insured Property Value', bar: 88 },
-  { end: 1850, suffix: '+', label: 'Commercial Facilities Protected', bar: 76 },
+  { end: 5, prefix: '₹', suffix: '+ Cr', label: 'Insured Property Value', bar: 88 },
+  { end: 150, suffix: '+', label: 'Commercial Facilities Protected', bar: 76 },
   { end: 98.4, decimals: 1, suffix: '%', label: 'Claim Settlement Ratio', bar: 98.4 },
-  { end: 22, label: 'Industrial Corridors Covered', bar: 62 },
+  { end: 6, label: 'Industrial Corridors Covered', bar: 62 },
   { end: 24, prefix: '< ', suffix: ' hrs', label: 'Policy Turnaround', bar: 92 },
 ];
 

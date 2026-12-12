@@ -3,7 +3,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Calendar,
-  CheckCircle2,
   Download,
   FileCheck2,
   Info,
@@ -51,8 +50,6 @@ export function WalletIncentivesPage({ submittedCount = 0 }: { submittedCount?: 
   const deductions = transactions.filter((t) => t.transaction_type === 'DEDUCTION');
 
   const formatInr = (val: number) => `${val < 0 ? '-' : ''}₹${Math.abs(val).toLocaleString('en-IN')}`;
-
-  const payoutProgressPct = Math.min(100, Math.max(0, Math.round((Math.max(0, currentBalance) / 1000) * 100)));
 
   const handleDownloadStatement = () => {
     const rows = [
@@ -187,88 +184,44 @@ export function WalletIncentivesPage({ submittedCount = 0 }: { submittedCount?: 
         </div>
       </div>
 
-      {/* Middle Row: Flat Rate Policy + Cycle Payout Progress */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 bg-[#141418] border border-[#232329] rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-display font-semibold text-[#F4F4F5]">
-                Static Flat-Rate Commission Policy
-              </h2>
-              <p className="text-xs text-[#71717A] mt-0.5">
-                Every completed 4-step file submission automatically credits a fixed ₹1,000 regardless of volume or risk verdict.
-              </p>
-            </div>
-            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[#22C55E] shrink-0">
-              Flat ₹1,000/file
-            </span>
+      {/* Flat Rate Policy */}
+      <div className="bg-[#141418] border border-[#232329] rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-display font-semibold text-[#F4F4F5]">
+              Static Flat-Rate Commission Policy
+            </h2>
+            <p className="text-xs text-[#71717A] mt-0.5">
+              Every completed 4-step file submission automatically credits a fixed ₹1,000 regardless of volume or risk verdict.
+            </p>
           </div>
+          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[#22C55E] shrink-0">
+            Flat ₹1,000/file
+          </span>
+        </div>
 
-          <div className="rounded-xl p-4 bg-[#1B1517] border border-[#4A2224] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#E84C3D] shrink-0 coral-glow" />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#F4F4F5]">
-                  Uniform Per-File Rate (All Submissions)
-                </div>
-                <div className="text-[11px] font-mono text-[#FF6B6B] mt-0.5">
-                  1 file = ₹1,000 · 10 files = ₹10,000 · N files = N × ₹1,000
-                </div>
+        <div className="rounded-xl p-4 bg-[#1B1517] border border-[#4A2224] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#E84C3D] shrink-0 coral-glow" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#F4F4F5]">
+                Uniform Per-File Rate (All Submissions)
+              </div>
+              <div className="text-[11px] font-mono text-[#FF6B6B] mt-0.5">
+                1 file = ₹1,000 · 10 files = ₹10,000 · N files = N × ₹1,000
               </div>
             </div>
-            <div className="text-base font-display font-bold text-[#F4F4F5] font-mono tabular-nums">
-              ₹1,000/file
-            </div>
           </div>
-
-          <div className="rounded-xl p-3.5 bg-[#111114] border border-[#232329] flex items-start gap-2.5 text-xs text-[#A1A1AA] leading-relaxed">
-            <Info className="w-4 h-4 text-[#3B82F6] shrink-0 mt-0.5" />
-            <p>
-              Duplicate credits on accidental double-submissions for the same client File ID are automatically prevented.
-            </p>
+          <div className="text-base font-display font-bold text-[#F4F4F5] font-mono tabular-nums">
+            ₹1,000/file
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-[#141418] border border-[#232329] rounded-xl p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-display font-semibold text-[#F4F4F5]">
-                Cycle Payout Progress
-              </h2>
-              <span className="text-[11px] font-mono text-[#71717A]">
-                {activeCycle.shortName}
-              </span>
-            </div>
-
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs text-[#A1A1AA]">
-                {filesSubmitted} file{filesSubmitted === 1 ? '' : 's'} submitted this cycle
-              </span>
-              <span className="text-xs font-mono font-semibold text-[#F4F4F5] tabular-nums">
-                {formatInr(currentBalance)} / ₹1,000
-              </span>
-            </div>
-
-            <div className="h-2.5 rounded-full bg-[#1C1C22] border border-[#26262C] overflow-hidden">
-              <div
-                key={`${selectedCycleId}-${currentBalance}`}
-                className="h-full rounded-full bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] animate-bar-x"
-                style={{ width: `${Math.max(2, payoutProgressPct)}%`, animationDelay: '60ms' }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] font-mono text-[#71717A]">
-              <span>Min release threshold: ₹1,000</span>
-              <span>{payoutProgressPct}%</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl p-3.5 bg-[#111114] border border-[#232329] flex items-center justify-between gap-2 text-xs text-[#A1A1AA]">
-            <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
-              Net payable balance synced with Admin Wallets
-            </span>
-          </div>
+        <div className="rounded-xl p-3.5 bg-[#111114] border border-[#232329] flex items-start gap-2.5 text-xs text-[#A1A1AA] leading-relaxed">
+          <Info className="w-4 h-4 text-[#3B82F6] shrink-0 mt-0.5" />
+          <p>
+            Duplicate credits on accidental double-submissions for the same client File ID are automatically prevented.
+          </p>
         </div>
       </div>
 
