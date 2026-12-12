@@ -243,8 +243,13 @@ export function RiskTriageBoard({
       <div className="px-4 py-3 border-b border-[#232329] flex flex-wrap items-center justify-between gap-3 bg-[#121216]">
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <span className="text-xs font-mono font-bold text-[#F4F4F5] shrink-0">
-            #{clientIndex} · {gstin || clientDetail.id.slice(0, 12)}
+            #{clientIndex} · <span className="text-[#E84C3D]">{clientDetail.file_id || gstin || clientDetail.id.slice(0, 12)}</span>
           </span>
+          {gstin && (
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#18181D] border border-[#2A2A32] text-[#A1A1AA]">
+              GSTIN {gstin}
+            </span>
+          )}
           <span className="text-sm font-display font-semibold text-[#F4F4F5] truncate max-w-[260px]">
             {clientDetail.display_name}
           </span>

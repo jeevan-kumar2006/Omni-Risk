@@ -66,6 +66,11 @@ def _to_user_response(db: Session, user: User) -> UserResponse:
         email=user.email,
         full_name=user.full_name,
         role=user.role,  # type: ignore[arg-type]
+        designation=getattr(user, "designation", None) or ("Admin" if user.role == "ADMIN" else "Junior Underwriter"),
+        wallet_balance_inr=int(getattr(user, "wallet_balance_inr", 0) or 0),
+        is_flagged_for_termination=bool(getattr(user, "is_flagged_for_termination", False)),
+        termination_reason=getattr(user, "termination_reason", None),
+        is_terminated=bool(getattr(user, "is_terminated", False)),
         avatar_url=user.avatar_url,
         created_at=user.created_at,
         client_count=client_count,
@@ -92,6 +97,12 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             detail="Invalid email or password.",
         )
 
+    if getattr(user, "is_terminated", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account access has been revoked by an administrator.",
+        )
+
     _clear_attempts(rate_key)
     token = create_access_token(user)
     return TokenResponse(access_token=token, user=_to_user_response(db, user))
@@ -112,6 +123,7 @@ def update_my_avatar(
     db: Session = Depends(get_db),
 ) -> UserResponse:
     current_user.avatar_url = payload.avatar_url
+    db.add(current_user)
     db.commit()
     db.refresh(current_user)
     return _to_user_response(db, current_user)

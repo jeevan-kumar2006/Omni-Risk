@@ -5,10 +5,13 @@ import type {
   BindingCondition,
   BindingConditionStatus,
   ClientDetail,
+  ClientLead,
+  ClientLeadConvertResponse,
   ClientSummary,
   GuidelineClause,
   IndianRiskBrief,
   JsonProfileImportResponse,
+  LeadStatus,
   MySubmissionsResponse,
   PolicyVersionItem,
   PortfolioBreachItem,
@@ -21,6 +24,9 @@ import type {
   TicketStatus,
   TokenResponse,
   UnderwriterSubmission,
+  UnderwriterActivity,
+  UnderwriterWallet,
+  AdminProfileStats,
   User,
 } from '../types/omniRisk';
 
@@ -113,11 +119,20 @@ export const apiClient = {
   me: () => request<User>('/api/auth/me'),
 
   // Clients & 4-Step Onboarding
-  listClients: () => request<ClientSummary[]>('/api/clients?limit=200&offset=0'),
-  createClient: (display_name: string) =>
+  listClients: (q?: string) => {
+    const params = new URLSearchParams({ limit: '200', offset: '0' });
+    if (q && q.trim()) params.set('q', q.trim());
+    return request<ClientSummary[]>(`/api/clients?${params.toString()}`);
+  },
+  createClient: (display_name: string, underwriter_id?: string | null) =>
     request<ClientDetail>('/api/clients', {
       method: 'POST',
-      body: JSON.stringify({ display_name }),
+      body: JSON.stringify({ display_name, underwriter_id: underwriter_id || null }),
+    }),
+  updateClient: (clientId: string, payload: { display_name?: string; underwriter_id?: string }) =>
+    request<ClientDetail>(`/api/clients/${clientId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
   importJsonProfile: (payload: Record<string, unknown>) =>
     request<JsonProfileImportResponse>('/api/clients/import-json', {
@@ -189,6 +204,20 @@ export const apiClient = {
 
   // Admin Guideline Governance
   listGuidelines: () => request<GuidelineClause[]>('/api/admin/guidelines'),
+  createGuidelineClause: (payload: {
+    clause_id: string;
+    title: string;
+    category: string;
+    irdai_product_tier: 'BSUS' | 'BLUS' | 'SFSP' | 'IAR' | 'ALL';
+    effective_date: string;
+    source_document: string;
+    document: string;
+    parameters?: Record<string, number>;
+  }) =>
+    request<GuidelineClause>('/api/admin/guidelines', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   uploadGuidelineManual: (file: File, resetExisting = false) => {
     const form = new FormData();
     form.append('file', file);
@@ -222,8 +251,75 @@ export const apiClient = {
       method: 'DELETE',
     }),
   listUsers: () => request<User[]>('/api/admin/users?limit=200&offset=0'),
-  createUser: (payload: { email: string; full_name: string; password: string; role: RoleType }) =>
+  createUser: (payload: {
+    email: string;
+    full_name: string;
+    password: string;
+    role: RoleType;
+    designation?: string;
+  }) =>
     request<User>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUser: (
+    userId: string,
+    payload: {
+      full_name?: string;
+      email?: string;
+      password?: string;
+      designation?: string;
+      is_flagged_for_termination?: boolean;
+      termination_reason?: string | null;
+      is_terminated?: boolean;
+    }
+  ) =>
+    request<User>(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (userId: string) =>
+    request<void>(`/api/admin/users/${userId}`, {
+      method: 'DELETE',
+    }),
+  getUnderwriterActivity: (userId: string) =>
+    request<UnderwriterActivity>(`/api/admin/users/${userId}/activity`),
+  listAdminWallets: () => request<UnderwriterWallet[]>('/api/admin/wallets'),
+  deductUnderwriterWallet: (userId: string, payload: { amount_inr: number; reason: string }) =>
+    request<UnderwriterWallet>(`/api/admin/wallets/${userId}/deduct`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMyWallet: () => request<UnderwriterWallet>('/api/clients/wallet/me'),
+  getMyReworkFiles: () => request<UnderwriterSubmission[]>('/api/clients/rework'),
+  getAdminProfileStats: (rangeDays = 7) =>
+    request<AdminProfileStats>(`/api/admin/profile/stats?range_days=${encodeURIComponent(String(rangeDays))}`),
+
+  // Public Contact-the-Team Leads & Admin New Client Queue
+  submitPublicLead: (payload: {
+    company_name: string;
+    contact_name: string;
+    email: string;
+    phone: string;
+    city_state?: string;
+    business_type?: string;
+    notes?: string;
+  }) =>
+    request<ClientLead>('/api/leads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listAdminLeads: () => request<ClientLead[]>('/api/admin/leads'),
+  updateAdminLeadStatus: (leadId: string, status: LeadStatus) =>
+    request<ClientLead>(`/api/admin/leads/${leadId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  convertAdminLead: (
+    leadId: string,
+    payload: { display_name?: string; underwriter_id?: string | null }
+  ) =>
+    request<ClientLeadConvertResponse>(`/api/admin/leads/${leadId}/convert`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

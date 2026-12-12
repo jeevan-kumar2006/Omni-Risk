@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   FileCheck2,
   Flag,
   Folder,
@@ -17,22 +16,21 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Trash2,
   Trophy,
   User as UserIcon,
   Wallet,
   X,
   Zap,
 } from 'lucide-react';
-import { API_BASE_URL, apiClient } from '../api/client';
+import { apiClient } from '../api/client';
 import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
 import { BindingConditionsPage } from '../components/BindingConditionsPage';
 import { CriticalBreachesPage } from '../components/CriticalBreachesPage';
@@ -41,11 +39,17 @@ import { JsonImportModal } from '../components/JsonImportModal';
 import { LiveJsonInspector } from '../components/LiveJsonInspector';
 import { OnboardingWizard } from '../components/OnboardingWizard';
 import { PolicyEvidencePanel } from '../components/PolicyEvidencePanel';
+import { ReworkQueuePage } from '../components/ReworkQueuePage';
 import { RiskScorecard } from '../components/RiskScorecard';
 import { RiskTriageBoard } from '../components/RiskTriageBoard';
 import { RuleEvaluationPage } from '../components/RuleEvaluationPage';
 import { SubmitDecisionModal } from '../components/SubmitDecisionModal';
 import { SupportCenter } from '../components/SupportCenter';
+import {
+  isTariffCartoonEnabled,
+  TariffAppliedOverlay,
+  toggleTariffCartoonEnabled,
+} from '../components/TariffAppliedOverlay';
 import { UnderwriterProfilePage } from '../components/UnderwriterProfilePage';
 import { WalletIncentivesPage } from '../components/WalletIncentivesPage';
 import { useAuth } from '../context/AuthContext';
@@ -55,6 +59,7 @@ import type {
   ClientSummary,
   IndianRiskBrief,
   SubmissionDecision,
+  UnderwriterSubmission,
 } from '../types/omniRisk';
 import { mapRiskTierToPriority, sortClientsByApprovalPriority } from '../utils/priorityTiers';
 
@@ -68,6 +73,7 @@ const TIER_PILL: Record<string, string> = {
 type RiskFilterTier = 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline';
 type MainNavSection =
   | 'triage'
+  | 'rework'
   | 'support'
   | 'wallet'
   | 'rule_eval'
@@ -92,6 +98,14 @@ export function UnderwriterWorkbench() {
   const [navSection, setNavSection] = useState<MainNavSection>('triage');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [submittedCount, setSubmittedCount] = useState<number>(0);
+  const [walletBalanceInr, setWalletBalanceInr] = useState<number>(0);
+  const [reworkItems, setReworkItems] = useState<UnderwriterSubmission[]>([]);
+  const [showTariffOverlay, setShowTariffOverlay] = useState(false);
+  const [tariffClientName, setTariffClientName] = useState<string>('');
+  const [tariffCartoonEnabled, setTariffCartoonEnabled] = useState<boolean>(() =>
+    isTariffCartoonEnabled()
+  );
+  const [modeToast, setModeToast] = useState<string | null>(null);
   const [submissionResetActive, setSubmissionResetActive] = useState(false);
   const [showSubmittedBadge, setShowSubmittedBadge] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
@@ -102,10 +116,7 @@ export function UnderwriterWorkbench() {
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [loadingClients, setLoadingClients] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [showNewModal, setShowNewModal] = useState(false);
   const [showJsonImport, setShowJsonImport] = useState(false);
-  const [confirmDeleteClient, setConfirmDeleteClient] = useState<ClientSummary | null>(null);
-  const [newClientName, setNewClientName] = useState('');
 
   // Shell UI states
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -138,15 +149,37 @@ export function UnderwriterWorkbench() {
     return () => window.clearInterval(timer);
   }, [assessing]);
 
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        const next = toggleTariffCartoonEnabled();
+        setTariffCartoonEnabled(next);
+        setModeToast(
+          next
+            ? 'Submission stamp: Cartoon "COMMISSION UPDATED" mode enabled'
+            : 'Submission stamp: Formal corporate mode enabled'
+        );
+        window.setTimeout(() => setModeToast(null), 2200);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
+
   const refreshClients = async (selectId?: string) => {
-    const [list, summary, mySubs] = await Promise.all([
+    const [list, summary, mySubs, myWallet, rework] = await Promise.all([
       apiClient.listClients(),
       apiClient.getAnalyticsSummary(7).catch(() => null),
       apiClient.getMySubmissions().catch(() => null),
+      apiClient.getMyWallet().catch(() => null),
+      apiClient.getMyReworkFiles().catch(() => []),
     ]);
     setClients(list);
     if (summary) setAnalytics(summary);
     if (mySubs) setSubmittedCount(mySubs.submitted_count);
+    if (myWallet) setWalletBalanceInr(myWallet.wallet_balance_inr ?? 0);
+    setReworkItems(rework);
     const targetId = selectId || selectedId || (list[0]?.id ?? null);
     if (targetId && list.some((c) => c.id === targetId)) {
       setSelectedId(targetId);
@@ -188,6 +221,7 @@ export function UnderwriterWorkbench() {
     const matched = clients.filter((c) => {
       const matchesQuery =
         !q ||
+        (c.file_id && c.file_id.toLowerCase().includes(q)) ||
         c.display_name.toLowerCase().includes(q) ||
         c.id.toLowerCase().includes(q) ||
         (c.slug && c.slug.toLowerCase().includes(q));
@@ -241,33 +275,6 @@ export function UnderwriterWorkbench() {
   const displayCompletedSteps = submissionResetActive ? 0 : completedSteps;
   const progressPct = Math.min(100, Math.max(0, (displayCompletedSteps / 4) * 100));
 
-  const handleCreateClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newClientName.trim()) return;
-    setErrorMsg(null);
-    try {
-      const created = await apiClient.createClient(newClientName.trim());
-      setNewClientName('');
-      setShowNewModal(false);
-      await refreshClients(created.id);
-      setNavSection('triage');
-      setActiveTab('onboarding');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not create client');
-    }
-  };
-
-  const handleConfirmDeleteClient = async () => {
-    if (!confirmDeleteClient) return;
-    try {
-      await apiClient.deleteClient(confirmDeleteClient.id);
-      setConfirmDeleteClient(null);
-      await refreshClients();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not delete client');
-    }
-  };
-
   const handleRunAssessment = async () => {
     if (!clientDetail) return;
     setAssessing(true);
@@ -290,21 +297,23 @@ export function UnderwriterWorkbench() {
   const isFiltering = searchQuery.trim().length > 0 || tierFilter !== 'ALL' || showFiltersBar;
 
   const activeBreadcrumb =
-    navSection === 'support'
-      ? 'Support'
-      : navSection === 'rule_eval'
-        ? 'Rule Evaluation'
-        : navSection === 'breaches'
-          ? 'Critical Breaches'
-          : navSection === 'conditions'
-            ? 'Binding Conditions'
-            : navSection === 'guidelines'
-              ? 'Guidelines'
-              : navSection === 'profile'
-                ? 'Profile'
-                : navSection === 'wallet'
-                  ? 'Wallet'
-                  : clientDetail?.display_name || 'Client Triage';
+    navSection === 'rework'
+      ? 'Rework Queue'
+      : navSection === 'support'
+        ? 'Support'
+        : navSection === 'rule_eval'
+          ? 'Rule Evaluation'
+          : navSection === 'breaches'
+            ? 'Critical Breaches'
+            : navSection === 'conditions'
+              ? 'Binding Conditions'
+              : navSection === 'guidelines'
+                ? 'Guidelines'
+                : navSection === 'profile'
+                  ? 'Profile'
+                  : navSection === 'wallet'
+                    ? 'Wallet'
+                    : clientDetail?.display_name || 'Client Triage';
 
   const defaultSubmitDecision: SubmissionDecision =
     brief?.overall_risk_tier === 'Low'
@@ -353,11 +362,13 @@ export function UnderwriterWorkbench() {
           <button
             type="button"
             onClick={() => setNavSection('wallet')}
-            title="Commission Wallet Placeholder"
+            title="Commission Wallet"
             className="inline-flex items-center gap-1.5 bg-[#18181D] border border-[#2A2A32] hover:bg-[#1E1E25] rounded-lg px-2.5 py-1 text-xs transition"
           >
             <Wallet className="w-3.5 h-3.5 text-[#E84C3D]" />
-            <span className="font-display font-semibold tabular-nums text-[#F4F4F5]">₹0</span>
+            <span className="font-display font-semibold tabular-nums text-[#F4F4F5]">
+              {walletBalanceInr < 0 ? '-' : ''}₹{Math.abs(walletBalanceInr).toLocaleString('en-IN')}
+            </span>
           </button>
 
           <button
@@ -419,7 +430,7 @@ export function UnderwriterWorkbench() {
 
             {/* Primary Navigation Menu (Simplified Clean Structure) */}
             <nav className="space-y-1">
-              {/* 1. Clients (Expandable list + New Client button) */}
+              {/* 1. Clients (Admin-assigned files with instant 15-digit File ID search) */}
               <div>
                 <div className="flex items-center justify-between gap-1">
                   <button
@@ -445,17 +456,6 @@ export function UnderwriterWorkbench() {
                         <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
                       ))}
                   </button>
-                  {!sidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => setShowNewModal(true)}
-                      title="Create New Client"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-[10px] font-mono text-[#D4D4D8] hover:text-[#F4F4F5] shrink-0 transition"
-                    >
-                      <Plus className="w-3 h-3 text-[#E84C3D]" />
-                      New
-                    </button>
-                  )}
                 </div>
 
                 {!sidebarCollapsed && clientsExpanded && (
@@ -465,8 +465,19 @@ export function UnderwriterWorkbench() {
                       <input
                         type="text"
                         value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Filter clients..."
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSearchQuery(val);
+                          const clean = val.trim();
+                          if (clean.length === 15) {
+                            const exact = clients.find((item) => item.file_id === clean);
+                            if (exact) {
+                              setSelectedId(exact.id);
+                              setNavSection('triage');
+                            }
+                          }
+                        }}
+                        placeholder="Search 15-digit File ID or name..."
                         className="w-full bg-[#0B0B0D] border border-[#232329] focus:border-[#E84C3D] rounded-md pl-6 pr-2 py-1 text-[11px] text-[#F4F4F5] placeholder-[#71717A] outline-none"
                       />
                     </div>
@@ -504,6 +515,11 @@ export function UnderwriterWorkbench() {
                                     </span>
                                   )}
                                 </div>
+                                {c.file_id && (
+                                  <div className="text-[9px] font-mono text-[#E84C3D]/90 truncate">
+                                    #{c.file_id}
+                                  </div>
+                                )}
                                 <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#71717A]">
                                   <span>{c.completed_steps}/4</span>
                                   {c.latest_irdai_product && <span>· {c.latest_irdai_product}</span>}
@@ -524,19 +540,6 @@ export function UnderwriterWorkbench() {
                                   )}
                                 </div>
                               </div>
-                              {!c.slug && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setConfirmDeleteClient(c);
-                                  }}
-                                  className="opacity-0 group-hover:opacity-100 text-[#71717A] hover:text-rose-400 p-0.5 transition"
-                                  title="Delete custom client"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              )}
                             </div>
                           );
                         })
@@ -546,7 +549,41 @@ export function UnderwriterWorkbench() {
                 )}
               </div>
 
-              {/* 2. Support */}
+              {/* 2. Rework (Admin-returned files requiring recheck) */}
+              <button
+                type="button"
+                onClick={() => setNavSection('rework')}
+                className={`relative w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition overflow-hidden ${
+                  navSection === 'rework'
+                    ? 'bg-[#2A1517] text-[#F4F4F5] border border-[#E84C3D]/50'
+                    : reworkItems.length > 0
+                    ? 'bg-amber-500/10 border border-amber-500/35 text-amber-200 hover:bg-amber-500/20'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
+                }`}
+              >
+                {navSection === 'rework' && (
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#E84C3D]" />
+                )}
+                <span className="flex items-center gap-2.5">
+                  <RotateCcw
+                    className={`w-4 h-4 shrink-0 ${
+                      reworkItems.length > 0 || navSection === 'rework'
+                        ? 'text-[#F5A623]'
+                        : 'text-[#A1A1AA]'
+                    }`}
+                  />
+                  {!sidebarCollapsed && (
+                    <span className="text-xs font-semibold">Rework</span>
+                  )}
+                </span>
+                {!sidebarCollapsed && reworkItems.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold bg-[#E84C3D] text-white shadow-sm">
+                    {reworkItems.length}
+                  </span>
+                )}
+              </button>
+
+              {/* 3. Support */}
               <button
                 type="button"
                 onClick={() => setNavSection('support')}
@@ -590,12 +627,12 @@ export function UnderwriterWorkbench() {
                 </span>
                 {!sidebarCollapsed && (
                   <span className="text-[10px] font-mono font-bold text-[#F4F4F5] bg-[#18181D] border border-[#2A2A32] px-1.5 py-0.5 rounded">
-                    ₹0
+                    {walletBalanceInr < 0 ? '-' : ''}₹{Math.abs(walletBalanceInr).toLocaleString('en-IN')}
                   </span>
                 )}
               </button>
 
-              {/* 4. Audit Reports (Expandable: Rule Evaluation, Critical Breaches, Binding Conditions) */}
+              {/* 5. Analytics (Renamed from Audit Reports; Rule Evaluation & Critical Breaches only) */}
               <div>
                 <button
                   type="button"
@@ -610,7 +647,7 @@ export function UnderwriterWorkbench() {
                 >
                   <span className="flex items-center gap-2.5">
                     <BarChart3 className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                    {!sidebarCollapsed && <span>Audit Reports</span>}
+                    {!sidebarCollapsed && <span>Analytics</span>}
                   </span>
                   {!sidebarCollapsed &&
                     (auditExpanded ? (
@@ -665,27 +702,11 @@ export function UnderwriterWorkbench() {
                         {brief ? `${breachCount}` : '0'}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setNavSection('conditions')}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] transition ${
-                        navSection === 'conditions'
-                          ? 'bg-[#1B1B21] text-[#F4F4F5] font-medium'
-                          : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60'
-                      }`}
-                    >
-                      <CheckCircle2
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          navSection === 'conditions' ? 'text-[#E84C3D]' : 'text-[#71717A]'
-                        }`}
-                      />
-                      <span className="truncate">Binding Conditions</span>
-                    </button>
                   </div>
                 )}
               </div>
 
-              {/* 5. Guidelines (Dedicated Full Page) */}
+              {/* 6. Guidelines (Dedicated Full Page) */}
               <button
                 type="button"
                 onClick={() => setNavSection('guidelines')}
@@ -706,7 +727,7 @@ export function UnderwriterWorkbench() {
                 {!sidebarCollapsed && <span className="text-xs font-medium">Guidelines</span>}
               </button>
 
-              {/* 6. Profile */}
+              {/* 7. Profile */}
               <button
                 type="button"
                 onClick={() => setNavSection('profile')}
@@ -726,19 +747,6 @@ export function UnderwriterWorkbench() {
                 />
                 {!sidebarCollapsed && <span className="text-xs font-medium">Profile</span>}
               </button>
-
-              {/* 7. Swagger /docs */}
-              <a
-                href={`${API_BASE_URL}/docs`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1B1B21]/60 transition"
-              >
-                <span className="flex items-center gap-2.5">
-                  <ExternalLink className="w-4 h-4 text-[#A1A1AA] shrink-0" />
-                  {!sidebarCollapsed && <span>Swagger /docs</span>}
-                </span>
-              </a>
             </nav>
           </div>
 
@@ -780,6 +788,18 @@ export function UnderwriterWorkbench() {
 
         {/* 3. Main Workspace Content Area */}
         <main className="flex-1 bg-[#0B0B0D] p-6 pb-24 space-y-5 overflow-y-auto min-w-0">
+          {/* Dedicated Rework Queue Page (Admin-Returned Files) */}
+          {navSection === 'rework' && (
+            <ReworkQueuePage
+              items={reworkItems}
+              onOpenClient={(cid) => {
+                setSelectedId(cid);
+                setNavSection('triage');
+                setActiveTab('onboarding');
+              }}
+            />
+          )}
+
           {/* Dedicated Support & Escalation Center */}
           {navSection === 'support' && (
             <SupportCenter
@@ -1350,85 +1370,6 @@ export function UnderwriterWorkbench() {
         </div>
       )}
 
-      {/* New Client Modal */}
-      {showNewModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <form
-            onSubmit={handleCreateClient}
-            className="bg-[#141418] rounded-xl border border-[#26262C] max-w-md w-full p-6 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#F4F4F5]">Create Isolated Client Workspace</h3>
-              <button
-                type="button"
-                onClick={() => setShowNewModal(false)}
-                className="text-[#71717A] hover:text-[#F4F4F5]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#A1A1AA]">
-              Scoped strictly to your underwriter account and isolated in ChromaDB by{' '}
-              <code className="font-mono text-[#FF6B6B]">client_id</code>.
-            </p>
-            <input
-              type="text"
-              required
-              autoFocus
-              value={newClientName}
-              onChange={(e) => setNewClientName(e.target.value)}
-              placeholder="e.g., Hassan Coffee Curing Works Pvt Ltd"
-              className="w-full px-3 py-2 text-sm bg-[#16161B] text-[#F4F4F5] placeholder-[#71717A] border border-[#2A2A32] rounded-lg focus:border-[#E84C3D] focus:ring-1 focus:ring-[#E84C3D] outline-none"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowNewModal(false)}
-                className="px-3.5 py-2 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] bg-[#16161B] hover:bg-[#1E1E25] rounded-lg border border-[#2A2A32]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#E84C3D] to-[#FF5A4E] hover:brightness-110 rounded-lg coral-glow"
-              >
-                Create Client
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {confirmDeleteClient && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-[#141418] rounded-xl border border-[#26262C] max-w-md w-full p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-[#F4F4F5]">Confirm Workspace Deletion</h3>
-            <p className="text-xs text-[#A1A1AA] leading-relaxed">
-              Are you sure you want to permanently delete{' '}
-              <strong className="text-[#F4F4F5]">{confirmDeleteClient.display_name}</strong> along with all parsed steps, assessment audits, and
-              binding conditions?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteClient(null)}
-                className="px-3.5 py-2 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] bg-[#16161B] hover:bg-[#1E1E25] rounded-lg border border-[#2A2A32]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDeleteClient()}
-                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg"
-              >
-                Delete Workspace
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {showJsonImport && (
         <JsonImportModal
           onClose={() => setShowJsonImport(false)}
@@ -1454,6 +1395,8 @@ export function UnderwriterWorkbench() {
           onClose={() => setShowSubmitModal(false)}
           onSubmitted={async () => {
             setShowSubmitModal(false);
+            setTariffClientName(clientDetail.display_name);
+            setShowTariffOverlay(true);
             setSubmittedCount((prev) => prev + 1);
             setSubmissionResetActive(true);
             setShowSubmittedBadge(true);
@@ -1461,6 +1404,19 @@ export function UnderwriterWorkbench() {
             await refreshClients(clientDetail.id);
           }}
         />
+      )}
+
+      <TariffAppliedOverlay
+        open={showTariffOverlay}
+        cartoonEnabled={tariffCartoonEnabled}
+        clientName={tariffClientName}
+        onClose={() => setShowTariffOverlay(false)}
+      />
+
+      {modeToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] rounded-full bg-[#141418] border border-[#2A2A32] px-4 py-2 text-xs font-mono text-[#F4F4F5] shadow-2xl">
+          {modeToast}
+        </div>
       )}
     </div>
   );

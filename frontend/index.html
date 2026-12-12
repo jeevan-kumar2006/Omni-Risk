@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Omni Risk — Indian Commercial P&amp;C Underwriting Copilot</title>
+    <title>OmniRisk — Commercial Property Insurance &amp; Underwriting Intelligence</title>
+    <script>
+      // Signed-out visitors see the light landing page first: paint it light from the very first frame.
+      try {
+        if (!sessionStorage.getItem('omni_risk_jwt')) document.documentElement.classList.add('light-surface');
+      } catch (e) {
+        document.documentElement.classList.add('light-surface');
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

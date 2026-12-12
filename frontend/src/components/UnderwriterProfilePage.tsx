@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, Camera, FileCheck2, RefreshCw, Trash2 } from '
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { AnalyticsSummary, User } from '../types/omniRisk';
+import { compressImageToAvatarDataUrl } from '../utils/avatarUtils';
 
 interface UnderwriterProfilePageProps {
   user: User | null;
@@ -38,33 +39,19 @@ export function UnderwriterProfilePage({
 
   const rangeDays = rangeMode === 'week' ? 7 : rangeMode === 'month' ? 30 : customDays;
 
-  const handleAvatarSelected = (file?: File) => {
+  const handleAvatarSelected = async (file?: File) => {
     if (!file) return;
     setAvatarError(null);
-    const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-    if (!validTypes.includes(file.type)) {
-      setAvatarError('Please select a JPG, PNG, or WebP image.');
-      return;
+    setAvatarBusy(true);
+    try {
+      const dataUrl = await compressImageToAvatarDataUrl(file);
+      const updated = await apiClient.updateAvatar(dataUrl);
+      updateUser(updated);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Failed to upload profile photo');
+    } finally {
+      setAvatarBusy(false);
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setAvatarError('Profile photo must be 2 MB or smaller.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      setAvatarBusy(true);
-      try {
-        const updated = await apiClient.updateAvatar(dataUrl);
-        updateUser(updated);
-      } catch (err) {
-        setAvatarError(err instanceof Error ? err.message : 'Failed to upload profile photo');
-      } finally {
-        setAvatarBusy(false);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleRemoveAvatar = async () => {
@@ -164,8 +151,8 @@ export function UnderwriterProfilePage({
               {user?.full_name || 'Commercial Underwriter'}
             </h1>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#1C1C22] border border-[#2A2A32] text-[#D4D4D8]">
-                {user?.role === 'ADMIN' ? 'Admin' : 'Underwriter'}
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#3B82F6]/15 border border-[#3B82F6]/30 text-[#60A5FA]">
+                {user?.designation || (user?.role === 'ADMIN' ? 'Admin' : 'Junior Underwriter')}
               </span>
               <span className="text-xs text-[#71717A] font-mono">joined {joinedYear}</span>
               <button

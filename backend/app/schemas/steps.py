@@ -146,6 +146,12 @@ class StepReviewRequest(BaseModel):
 
 class ClientCreateRequest(BaseModel):
     display_name: str = Field(..., min_length=2, max_length=255)
+    underwriter_id: Optional[str] = None
+
+
+class ClientUpdateRequest(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    underwriter_id: Optional[str] = None
 
 
 class JsonProfileImportRequest(BaseModel):
@@ -197,7 +203,10 @@ class StepStateResponse(BaseModel):
 
 class ClientSummaryResponse(BaseModel):
     id: str
+    file_id: str
     underwriter_id: str
+    underwriter_name: Optional[str] = None
+    underwriter_email: Optional[str] = None
     display_name: str
     slug: Optional[str] = None
     completed_steps: int = 0
@@ -211,7 +220,10 @@ class ClientSummaryResponse(BaseModel):
 
 class ClientDetailResponse(BaseModel):
     id: str
+    file_id: str
     underwriter_id: str
+    underwriter_name: Optional[str] = None
+    underwriter_email: Optional[str] = None
     display_name: str
     slug: Optional[str] = None
     created_at: datetime

@@ -333,14 +333,24 @@ def test_skip_flow_and_deterministic_guards(isolated_env, monkeypatch):
     settings = get_settings()
 
     with TestClient(app) as api_client:
+        a_res = api_client.post(
+            "/api/auth/login",
+            json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
+        )
+        admin_headers = {"Authorization": f"Bearer {a_res.json()['access_token']}"}
         u_res = api_client.post(
             "/api/auth/login",
             json={"email": settings.UNDERWRITER_EMAIL, "password": settings.UNDERWRITER_PASSWORD},
         )
+        uw_id = u_res.json()["user"]["id"]
         headers = {"Authorization": f"Bearer {u_res.json()['access_token']}"}
 
-        # Create a brand new client, skip Step 1 with manual fallback, skip Step 2/3/4
-        new_c = api_client.post("/api/clients", headers=headers, json={"display_name": "Kaveri Plastics Hub"}).json()
+        # Admin creates and assigns a brand new client, then Underwriter skips Steps 1/3
+        new_c = api_client.post(
+            "/api/clients",
+            headers=admin_headers,
+            json={"display_name": "Kaveri Plastics Hub", "underwriter_id": uw_id},
+        ).json()
         cid = new_c["id"]
 
         skip1 = api_client.post(
@@ -450,10 +460,17 @@ def test_step_pdf_upload_endpoint(isolated_env, tmp_path: Path):
     peenya_pdfs = {p.name: p for p in generated["peenya_garment_unit"]}
 
     with TestClient(app) as api_client:
+        a_res = api_client.post("/api/auth/login", json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD})
+        admin_headers = {"Authorization": f"Bearer {a_res.json()['access_token']}"}
         u_res = api_client.post("/api/auth/login", json={"email": settings.UNDERWRITER_EMAIL, "password": settings.UNDERWRITER_PASSWORD})
+        uw_id = u_res.json()["user"]["id"]
         headers = {"Authorization": f"Bearer {u_res.json()['access_token']}"}
 
-        new_c = api_client.post("/api/clients", headers=headers, json={"display_name": "Upload Flow Textiles"}).json()
+        new_c = api_client.post(
+            "/api/clients",
+            headers=admin_headers,
+            json={"display_name": "Upload Flow Textiles", "underwriter_id": uw_id},
+        ).json()
         cid = new_c["id"]
 
         with peenya_pdfs["01_gst_ce_valuation.pdf"].open("rb") as fh:

@@ -40,6 +40,7 @@ def _serialize_ticket(ticket: SupportTicket, include_messages: bool = True) -> S
         category=ticket.category,  # type: ignore[arg-type]
         description=ticket.description,
         status=ticket.status,  # type: ignore[arg-type]
+        closed_by_admin=bool(getattr(ticket, "closed_by_admin", False)),
         created_at=ticket.created_at,
         updated_at=ticket.updated_at,
         message_count=len(msgs),
@@ -93,6 +94,26 @@ def create_ticket(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SupportTicketOut:
+    if current_user.role == "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrators cannot raise support tickets.",
+        )
+
+    active_count = (
+        db.query(SupportTicket)
+        .filter(
+            SupportTicket.created_by_user_id == current_user.id,
+            SupportTicket.status != "CLOSED",
+        )
+        .count()
+    )
+    if active_count >= 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active ticket limit reached (3/3). Close an existing ticket individually before opening a new one.",
+        )
+
     client_id = payload.client_id or None
     if client_id:
         client = db.query(Client).filter(Client.id == client_id).first()
@@ -189,6 +210,10 @@ def update_ticket_status(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can set WAITING_ON_USER status.",
         )
+    if current_user.role == "ADMIN" and payload.status == "CLOSED":
+        ticket.closed_by_admin = True
+    elif payload.status != "CLOSED":
+        ticket.closed_by_admin = False
     ticket.status = payload.status
     ticket.updated_at = datetime.now(timezone.utc)
     db.commit()

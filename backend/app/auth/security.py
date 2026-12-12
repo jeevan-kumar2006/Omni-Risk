@@ -72,10 +72,10 @@ def get_current_user(
             detail="Token missing subject claim.",
         )
     user = db.get(User, user_id)
-    if user is None:
+    if user is None or getattr(user, "is_terminated", False):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
+            detail="Authenticated user no longer exists or access was revoked.",
         )
     return user
 

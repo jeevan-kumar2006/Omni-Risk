@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
+import secrets
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password
@@ -30,10 +33,55 @@ STEP_PDF_FILENAMES = {
 }
 
 
+def _ensure_sqlite_schema(db: Session) -> None:
+    """Ensure new columns exist in pre-existing SQLite DBs even if Alembic wasn't run manually."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "sqlite":
+        return
+
+    def _cols(table: str) -> set[str]:
+        rows = db.execute(text(f"PRAGMA table_info({table})")).fetchall()
+        return {str(r[1]) for r in rows}
+
+    u_cols = _cols("users")
+    if "avatar_url" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN avatar_url TEXT"))
+    if "designation" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN designation VARCHAR(64) NOT NULL DEFAULT 'Junior Underwriter'"))
+        db.execute(text("UPDATE users SET designation = 'Admin' WHERE role = 'ADMIN'"))
+    if "wallet_balance_inr" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN wallet_balance_inr INTEGER NOT NULL DEFAULT 0"))
+    if "is_flagged_for_termination" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN is_flagged_for_termination BOOLEAN NOT NULL DEFAULT 0"))
+    if "termination_reason" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN termination_reason TEXT"))
+    if "is_terminated" not in u_cols:
+        db.execute(text("ALTER TABLE users ADD COLUMN is_terminated BOOLEAN NOT NULL DEFAULT 0"))
+
+    c_cols = _cols("clients")
+    if "file_id" not in c_cols:
+        db.execute(text("ALTER TABLE clients ADD COLUMN file_id VARCHAR(15)"))
+        date_prefix = datetime.now(timezone.utc).strftime("%Y%m%d")
+        c_rows = db.execute(text("SELECT id FROM clients WHERE file_id IS NULL")).fetchall()
+        for (cid,) in c_rows:
+            fid = f"{date_prefix}{secrets.randbelow(10_000_000):07d}"
+            db.execute(text("UPDATE clients SET file_id = :fid WHERE id = :cid"), {"fid": fid, "cid": cid})
+        db.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_clients_file_id ON clients (file_id)"))
+    if "created_by_admin_id" not in c_cols:
+        db.execute(text("ALTER TABLE clients ADD COLUMN created_by_admin_id VARCHAR(36)"))
+
+    s_cols = _cols("support_tickets")
+    if s_cols and "closed_by_admin" not in s_cols:
+        db.execute(text("ALTER TABLE support_tickets ADD COLUMN closed_by_admin BOOLEAN NOT NULL DEFAULT 0"))
+
+    db.commit()
+
+
 def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | None = None) -> dict[str, int]:
     """Ensure initial policy version, demo users/clients (when enabled), and ChromaDB vectors are seeded idempotently."""
     settings = get_settings()
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_schema(db)
     stats = {"users_created": 0, "clauses_ingested": 0, "clients_created": 0, "client_docs_embedded": 0}
 
     # 0. Ensure baseline active PolicyVersion row exists in SQLite
@@ -60,12 +108,14 @@ def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | Non
                 full_name="Arjun Deshmukh — Chief Underwriting Admin",
                 hashed_password=hash_password(settings.ADMIN_PASSWORD),
                 role="ADMIN",
+                designation="Admin",
             )
             underwriter_user = User(
                 email=settings.UNDERWRITER_EMAIL,
                 full_name="Priya Nair — Senior Commercial Underwriter",
                 hashed_password=hash_password(settings.UNDERWRITER_PASSWORD),
                 role="UNDERWRITER",
+                designation="Junior Underwriter",
             )
             db.add_all([admin_user, underwriter_user])
             db.commit()

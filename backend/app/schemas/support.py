@@ -55,6 +55,7 @@ class SupportTicketOut(BaseModel):
     category: TicketCategory
     description: str
     status: TicketStatus
+    closed_by_admin: bool = False
     created_at: datetime
     updated_at: datetime
     message_count: int = 0

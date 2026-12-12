@@ -215,10 +215,137 @@ select option {
 @media (prefers-reduced-motion: reduce) {
   .animate-bar-y,
   .animate-bar-x,
-  .animate-ring-progress {
+  .animate-ring-progress,
+  .tariff-backdrop-in,
+  .tariff-character-walk,
+  .tariff-leg-left,
+  .tariff-leg-right,
+  .tariff-stamp-arm,
+  .tariff-stage-shake,
+  .tariff-seal-slam,
+  .tariff-seal-slam-instant,
+  .tariff-pill-rise {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Full-screen Cartoon Submission Stamp Animation ("TARIFF APPLIED") */
+@keyframes tariffBackdropIn {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  86% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes tariffWalkIn {
+  0% { transform: translateX(48vw) translateY(0) rotate(0deg); opacity: 0; }
+  10% { opacity: 1; }
+  18% { transform: translateX(30vw) translateY(-10px) rotate(-3deg); }
+  28% { transform: translateX(14vw) translateY(0px) rotate(3deg); }
+  38% { transform: translateX(0vw) translateY(-10px) rotate(-2deg); }
+  46% { transform: translateX(0vw) translateY(0px) rotate(0deg); }
+  58% { transform: translateX(0vw) translateY(4px) rotate(-2deg); }
+  82% { transform: translateX(0vw) translateY(0px) rotate(0deg); opacity: 1; }
+  100% { transform: translateX(-20vw) translateY(-4px) rotate(-3deg); opacity: 0; }
+}
+
+@keyframes tariffLegSwingLeft {
+  0%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(16deg); }
+  25% { transform: rotate(-14deg); }
+  35% { transform: rotate(14deg); }
+  45%, 80% { transform: rotate(0deg); }
+}
+
+@keyframes tariffLegSwingRight {
+  0%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(-16deg); }
+  25% { transform: rotate(14deg); }
+  35% { transform: rotate(-14deg); }
+  45%, 80% { transform: rotate(0deg); }
+}
+
+@keyframes tariffStampArmSlam {
+  0%, 40% { transform: rotate(0deg) translateY(0px); }
+  50% { transform: rotate(34deg) translateY(-16px); }
+  57% { transform: rotate(-22deg) translateY(14px); }
+  64% { transform: rotate(-6deg) translateY(2px); }
+  100% { transform: rotate(0deg) translateY(0px); }
+}
+
+@keyframes tariffScreenShake {
+  0%, 54%, 68%, 100% { transform: translate(0, 0); }
+  56% { transform: translate(-6px, 5px); }
+  59% { transform: translate(6px, -4px); }
+  62% { transform: translate(-4px, 3px); }
+  65% { transform: translate(3px, -2px); }
+}
+
+@keyframes tariffSealPop {
+  0%, 54% { transform: scale(2.2) rotate(-14deg); opacity: 0; }
+  59% { transform: scale(0.92) rotate(-6deg); opacity: 1; }
+  64% { transform: scale(1.04) rotate(-6deg); opacity: 1; }
+  68% { transform: scale(1) rotate(-6deg); opacity: 1; }
+  88% { transform: scale(1) rotate(-6deg); opacity: 1; }
+  100% { transform: scale(0.96) rotate(-6deg); opacity: 0; }
+}
+
+@keyframes tariffSealInstant {
+  0% { transform: scale(0.88); opacity: 0; }
+  16% { transform: scale(1.02); opacity: 1; }
+  24%, 85% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.97); opacity: 0; }
+}
+
+@keyframes tariffPillRise {
+  0%, 58% { transform: translateY(14px); opacity: 0; }
+  68% { transform: translateY(0); opacity: 1; }
+  88% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(-6px); opacity: 0; }
+}
+
+.tariff-backdrop-in {
+  animation: tariffBackdropIn 2850ms ease-in-out forwards;
+}
+
+.tariff-character-walk {
+  will-change: transform, opacity;
+  animation: tariffWalkIn 2800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tariff-leg-left {
+  transform-origin: 94px 158px;
+  animation: tariffLegSwingLeft 2800ms ease-in-out forwards;
+}
+
+.tariff-leg-right {
+  transform-origin: 122px 158px;
+  animation: tariffLegSwingRight 2800ms ease-in-out forwards;
+}
+
+.tariff-stamp-arm {
+  transform-origin: 74px 110px;
+  animation: tariffStampArmSlam 2800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tariff-stage-shake {
+  animation: tariffScreenShake 2800ms ease-out forwards;
+}
+
+.tariff-seal-slam {
+  will-change: transform, opacity;
+  animation: tariffSealPop 2800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tariff-seal-slam-instant {
+  will-change: transform, opacity;
+  animation: tariffSealInstant 2800ms ease-out forwards;
+}
+
+.tariff-pill-rise {
+  will-change: transform, opacity;
+  animation: tariffPillRise 2800ms ease-out forwards;
 }
 
 /* Print-friendly light overrides for Risk Scorecard & Reports */
@@ -246,3 +373,109 @@ select option {
     text-shadow: none !important;
   }
 }
+
+
+/* ===== Public landing page ===== */
+
+/* Light page surface while the landing / sign-in screens are showing (no dark flash). */
+html.light-surface,
+html.light-surface body {
+  background-color: #FFFFFF;
+  color: #0F172A;
+}
+
+/* One-slider feel: smooth anchor scrolling everywhere, gentle snapping on larger screens only. */
+html.landing-snap {
+  scroll-behavior: smooth;
+}
+@media (min-width: 768px) {
+  html.landing-snap {
+    scroll-snap-type: y proximity;
+  }
+}
+
+/* Scroll-triggered reveals (GPU-composited: opacity + transform only). */
+.reveal-up,
+.reveal-scale {
+  opacity: 0;
+  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.reveal-up { transform: translate3d(0, 28px, 0); }
+.reveal-scale { transform: scale(0.94); }
+.reveal-up.is-in,
+.reveal-scale.is-in {
+  opacity: 1;
+  transform: none;
+}
+.reveal-delay-1 { transition-delay: 80ms; }
+.reveal-delay-2 { transition-delay: 160ms; }
+.reveal-delay-3 { transition-delay: 240ms; }
+.reveal-delay-4 { transition-delay: 320ms; }
+.reveal-delay-5 { transition-delay: 400ms; }
+.reveal-delay-6 { transition-delay: 480ms; }
+
+/* Property Risk Blueprint (Slide 5): outlines draw in, then pins pulse and waves move. */
+.bp .bp-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.bp.is-in .bp-draw {
+  animation: bp-draw 2.2s ease-out forwards;
+}
+.bp .bp-roof {
+  stroke-dasharray: 10 8;
+}
+.bp.is-in .bp-roof {
+  animation: bp-dash 1.8s linear infinite;
+}
+.bp .bp-pulse,
+.bp .bp-quake {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.bp .bp-quake {
+  opacity: 0;
+}
+.bp.is-in .bp-pulse {
+  animation: bp-pulse 2.4s ease-out infinite;
+}
+.bp.is-in .bp-quake {
+  animation: bp-quake 3s ease-out infinite;
+}
+.bp.is-in .bp-quake-2 { animation-delay: 1s; }
+.bp.is-in .bp-quake-3 { animation-delay: 2s; }
+.bp.is-in .bp-wave {
+  animation: bp-wave 2.4s linear infinite;
+}
+@keyframes bp-draw { to { stroke-dashoffset: 0; } }
+@keyframes bp-dash { to { stroke-dashoffset: -36; } }
+@keyframes bp-pulse {
+  from { transform: scale(1); opacity: 0.45; }
+  to { transform: scale(2.2); opacity: 0; }
+}
+@keyframes bp-quake {
+  from { transform: scale(0.35); opacity: 0.7; }
+  to { transform: scale(1.5); opacity: 0; }
+}
+@keyframes bp-wave { to { transform: translateX(-30px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  html.landing-snap { scroll-behavior: auto; scroll-snap-type: none; }
+  .reveal-up,
+  .reveal-scale {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .bp .bp-draw { stroke-dashoffset: 0; animation: none !important; }
+  .bp .bp-roof,
+  .bp .bp-pulse,
+  .bp .bp-wave { animation: none !important; }
+  .bp .bp-quake { animation: none !important; opacity: 0.35; transform: scale(0.8); }
+}
+
+/* ---------- Brand wordmark: "Omni" follows the theme, "Risk" stays coral ---------- */
+.brand-omni { color: #FFFFFF; }
+html.light-surface .brand-omni,
+[data-theme="light"] .brand-omni { color: #0F172A; }

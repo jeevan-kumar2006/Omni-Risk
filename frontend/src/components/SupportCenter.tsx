@@ -111,11 +111,13 @@ export function SupportCenter({
   }, []);
 
   const counts = useMemo(() => {
-    const active = tickets.filter((t) => t.status === 'OPEN').length;
+    const active = tickets.filter((t) => t.status !== 'CLOSED').length;
+    const openOnly = tickets.filter((t) => t.status === 'OPEN').length;
     const waiting = tickets.filter((t) => t.status === 'WAITING_ON_USER').length;
     const closed = tickets.filter((t) => t.status === 'CLOSED').length;
-    return { active, waiting, closed };
+    return { active, openOnly, waiting, closed };
   }, [tickets]);
+  const reachedCap = !isAdmin && counts.active >= 3;
 
   const filteredTickets = useMemo(() => {
     if (statusFilter === 'ALL') return tickets;
@@ -195,6 +197,17 @@ export function SupportCenter({
           </div>
 
           <div className="flex items-center gap-2">
+            {!isAdmin && (
+              <span
+                className={`text-[11px] font-mono px-2.5 py-1.5 rounded-lg border ${
+                  reachedCap
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                    : 'bg-[#16161B] border-[#2A2A32] text-[#A1A1AA]'
+                }`}
+              >
+                ACTIVE: {counts.active}/3
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void loadTickets()}
@@ -203,14 +216,22 @@ export function SupportCenter({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
-            <button
-              type="button"
-              onClick={() => setShowCreateModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F4F4F5] hover:bg-white text-[#0B0B0D] text-xs font-semibold transition shadow-sm"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New ticket
-            </button>
+            {!isAdmin && (
+              <button
+                type="button"
+                disabled={reachedCap}
+                title={
+                  reachedCap
+                    ? 'Close an existing ticket individually before opening a new one (max 3 active).'
+                    : 'Raise a new escalation ticket'
+                }
+                onClick={() => setShowCreateModal(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F4F4F5] hover:bg-white text-[#0B0B0D] text-xs font-semibold transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New ticket
+              </button>
+            )}
           </div>
         </div>
 
@@ -255,7 +276,7 @@ export function SupportCenter({
             }`}
           >
             <div className="text-[11px] font-mono uppercase tracking-wider text-[#71717A]">
-              ACTIVE
+              ACTIVE {isAdmin ? '' : '(MAX 3)'}
             </div>
             <div className="text-2xl font-display font-bold text-[#F4F4F5] mt-1.5 tabular-nums">
               {counts.active}
@@ -382,8 +403,24 @@ export function SupportCenter({
                   <span
                     className={`text-[11px] font-medium px-2.5 py-0.5 rounded-md border ${st.cls}`}
                   >
-                    {st.label}
+                    {ticket.status === 'CLOSED' && ticket.closed_by_admin ? 'Force Closed' : st.label}
                   </span>
+                  {ticket.status !== 'CLOSED' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleStatusChange(ticket.id, 'CLOSED');
+                      }}
+                      className={`text-[11px] font-medium px-2.5 py-0.5 rounded-md border transition ${
+                        isAdmin
+                          ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-300'
+                          : 'bg-[#16161B] hover:bg-[#1E1E25] border-[#2A2A32] text-[#D4D4D8]'
+                      }`}
+                    >
+                      {isAdmin ? 'Force Close' : 'Close'}
+                    </button>
+                  )}
                   <span className="text-xs font-mono text-[#71717A] ml-1">
                     {formatDate(ticket.updated_at)}
                   </span>
@@ -575,10 +612,14 @@ export function SupportCenter({
                   <button
                     type="button"
                     onClick={() => void handleStatusChange(selectedTicket.id, 'CLOSED')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[#22C55E] text-[11px] font-medium transition"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition ${
+                      isAdmin
+                        ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-300'
+                        : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-[#22C55E]'
+                    }`}
                   >
                     <CheckCircle2 className="w-3 h-3" />
-                    Mark Resolved / Close
+                    {isAdmin ? 'Force Close' : 'Close Ticket'}
                   </button>
                 ) : (
                   <button

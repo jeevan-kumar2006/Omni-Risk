@@ -7,7 +7,12 @@ export interface User {
   email: string;
   full_name: string;
   role: RoleType;
+  designation: string;
   avatar_url?: string | null;
+  wallet_balance_inr: number;
+  is_flagged_for_termination: boolean;
+  termination_reason?: string | null;
+  is_terminated: boolean;
   created_at: string;
   client_count: number;
   assessment_count: number;
@@ -45,7 +50,10 @@ export interface StepStateResponse {
 
 export interface ClientSummary {
   id: string;
+  file_id: string;
   underwriter_id: string;
+  underwriter_name?: string | null;
+  underwriter_email?: string | null;
   display_name: string;
   slug?: string | null;
   completed_steps: number;
@@ -124,7 +132,10 @@ export interface IndianRiskBrief {
 
 export interface ClientDetail {
   id: string;
+  file_id: string;
   underwriter_id: string;
+  underwriter_name?: string | null;
+  underwriter_email?: string | null;
   display_name: string;
   slug?: string | null;
   created_at: string;
@@ -237,6 +248,7 @@ export interface SupportTicket {
   category: TicketCategory;
   description: string;
   status: TicketStatus;
+  closed_by_admin?: boolean;
   created_at: string;
   updated_at: string;
   message_count: number;
@@ -298,6 +310,7 @@ export type SubmissionStatus = 'SUBMITTED' | 'ADMIN_APPROVED' | 'ADMIN_RETURNED'
 export interface UnderwriterSubmission {
   id: string;
   client_id: string;
+  file_id?: string | null;
   client_name: string;
   underwriter_id: string;
   underwriter_name: string;
@@ -312,6 +325,114 @@ export interface UnderwriterSubmission {
   reviewed_by?: string | null;
   reviewed_at?: string | null;
   admin_notes?: string | null;
+  returned_count_for_underwriter?: number;
+}
+
+export interface WalletTransaction {
+  id: string;
+  user_id: string;
+  transaction_type: 'CREDIT' | 'DEDUCTION' | 'ADJUSTMENT' | string;
+  amount_inr: number;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface UnderwriterWallet {
+  user_id: string;
+  full_name: string;
+  email: string;
+  designation: string;
+  wallet_balance_inr: number;
+  verified_files_count: number;
+  submitted_files_count?: number;
+  returned_count: number;
+  total_credited_inr?: number;
+  total_deducted_inr: number;
+  is_flagged_for_termination: boolean;
+  termination_reason?: string | null;
+  is_terminated: boolean;
+  transactions: WalletTransaction[];
+}
+
+export interface ReturnedItem {
+  submission_id: string;
+  client_id: string;
+  file_id?: string | null;
+  client_name: string;
+  decision: string;
+  admin_notes?: string | null;
+  returned_at?: string | null;
+  reviewed_by?: string | null;
+}
+
+export interface UnderwriterActivity {
+  user_id: string;
+  full_name: string;
+  email: string;
+  designation: string;
+  is_flagged_for_termination: boolean;
+  termination_reason?: string | null;
+  is_terminated: boolean;
+  assigned_clients: number;
+  completed_assessments: number;
+  submitted_files: number;
+  approved_count: number;
+  returned_count: number;
+  compliance_score_pct: number;
+  wallet_balance_inr: number;
+  total_deducted_inr: number;
+  returned_items: ReturnedItem[];
+  weekly_activity: Array<{ date: string; label: string; count: number }>;
+}
+
+export interface AdminDailyActivityPoint {
+  date: string;
+  label: string;
+  approved_count: number;
+  returned_count: number;
+  clients_created_count: number;
+}
+
+export interface AdminProfileStats {
+  files_approved: number;
+  files_returned: number;
+  clients_created_assigned: number;
+  active_underwriters: number;
+  flagged_underwriters: number;
+  open_support_tickets: number;
+  total_deductions_count: number;
+  approval_rate_pct?: number;
+  total_submissions_reviewed?: number;
+  assigned_clients_count?: number;
+  range_days?: number;
+  daily_activity?: AdminDailyActivityPoint[];
+}
+
+export type LeadStatus = 'NEW' | 'CONTACTED' | 'ONBOARDED';
+
+export interface ClientLead {
+  id: string;
+  company_name: string;
+  contact_name: string;
+  email: string;
+  phone: string;
+  city_state?: string | null;
+  business_type?: string | null;
+  notes?: string | null;
+  status: LeadStatus;
+  onboarded_client_id?: string | null;
+  onboarded_file_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClientLeadConvertResponse {
+  lead: ClientLead;
+  client_id: string;
+  file_id: string;
+  display_name: string;
+  underwriter_id: string;
 }
 
 export interface MySubmissionsResponse {

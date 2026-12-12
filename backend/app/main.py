@@ -20,7 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import app.database as db_module
 from app.config import configure_langsmith, get_settings
-from app.routers import admin, auth, clients, support
+from app.routers import admin, auth, clients, leads, support
 from app.services.seeder import run_startup_seeder
 from app.services.vector_store import get_vector_store
 
@@ -108,6 +108,7 @@ def create_app() -> FastAPI:
     app.include_router(clients.router)
     app.include_router(admin.router)
     app.include_router(support.router)
+    app.include_router(leads.router)
 
     @app.get("/health/live", tags=["Health"])
     def health_live():

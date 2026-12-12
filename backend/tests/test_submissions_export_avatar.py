@@ -242,3 +242,71 @@ def test_avatar_upload_and_audit_endpoints(tmp_path: Path):
     c_res = client.get("/api/clients/audit/conditions", headers=uw_headers)
     assert c_res.status_code == 200
     assert len(c_res.json()) == 1
+
+
+def test_flat_1000_commission_dedup_rework_queue_and_admin_profile_stats(tmp_path: Path):
+    client, ready_id, _inc_id = _setup_isolated_client(tmp_path)
+    uw_headers = {"Authorization": f"Bearer {_login(client, 'uw_sub@omnirisk.in', 'Underwriter@123')}"}
+    admin_headers = {"Authorization": f"Bearer {_login(client, 'admin_sub@omnirisk.in', 'Admin@123')}"}
+
+    # Initial wallet is 0
+    w0 = client.get("/api/clients/wallet/me", headers=uw_headers)
+    assert w0.status_code == 200
+    assert w0.json()["wallet_balance_inr"] == 0
+
+    # First submission credits flat ₹1,000
+    sub1 = client.post(
+        f"/api/clients/{ready_id}/submit",
+        headers=uw_headers,
+        json={"decision": "CONDITIONAL_APPROVAL", "remarks": "Initial submission for review."},
+    )
+    assert sub1.status_code == 201
+    sub1_id = sub1.json()["id"]
+
+    w1 = client.get("/api/clients/wallet/me", headers=uw_headers)
+    assert w1.status_code == 200
+    assert w1.json()["wallet_balance_inr"] == 1000
+    assert w1.json()["total_credited_inr"] == 1000
+    assert w1.json()["submitted_files_count"] == 1
+
+    # Duplicate submission of the same file does NOT double-credit
+    sub_dup = client.post(
+        f"/api/clients/{ready_id}/submit",
+        headers=uw_headers,
+        json={"decision": "CONDITIONAL_APPROVAL", "remarks": "Accidental double submit."},
+    )
+    assert sub_dup.status_code == 201
+    w_dup = client.get("/api/clients/wallet/me", headers=uw_headers)
+    assert w_dup.status_code == 200
+    assert w_dup.json()["wallet_balance_inr"] == 1000
+    assert w_dup.json()["total_credited_inr"] == 1000
+
+    # Admin wallet view matches exact live balance (1000)
+    adm_wallets = client.get("/api/admin/wallets", headers=admin_headers)
+    assert adm_wallets.status_code == 200
+    assert len(adm_wallets.json()) == 1
+    assert adm_wallets.json()[0]["wallet_balance_inr"] == 1000
+
+    # Admin returns submission for recheck -> appears in Underwriter Rework Queue
+    ret = client.patch(
+        f"/api/admin/submissions/{sub1_id}",
+        headers=admin_headers,
+        json={"status": "ADMIN_RETURNED", "admin_notes": "Upload latest CEA electrical audit certificate."},
+    )
+    assert ret.status_code == 200
+
+    rework = client.get("/api/clients/rework", headers=uw_headers)
+    assert rework.status_code == 200
+    rework_list = rework.json()
+    assert len(rework_list) == 1
+    assert rework_list[0]["client_id"] == ready_id
+    assert rework_list[0]["admin_notes"] == "Upload latest CEA electrical audit certificate."
+    assert rework_list[0]["file_id"] is not None
+
+    # Admin Profile stats include daily_activity time-series & approval rate
+    stats = client.get("/api/admin/profile/stats?range_days=7", headers=admin_headers)
+    assert stats.status_code == 200
+    stats_json = stats.json()
+    assert stats_json["files_returned"] == 1
+    assert stats_json["total_submissions_reviewed"] == 1
+    assert len(stats_json["daily_activity"]) == 7

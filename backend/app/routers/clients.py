@@ -7,13 +7,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.auth.security import get_current_user, get_owned_client
+from app.auth.security import get_current_user, get_owned_client, require_admin
 from app.config import get_settings
 from app.database import get_db
-from app.models import AssessmentAudit, BindingCondition, Client, ClientStepData, DocumentArtifact, UnderwriterSubmission, User
+from app.models import (
+    AssessmentAudit,
+    BindingCondition,
+    Client,
+    ClientStepData,
+    DocumentArtifact,
+    UnderwriterSubmission,
+    User,
+    WalletLedger,
+    _generate_file_id,
+)
 from app.schemas.risk_brief import IndianRiskBrief
 from app.schemas.submissions import (
     MySubmissionsResponse,
@@ -21,6 +31,8 @@ from app.schemas.submissions import (
     PortfolioConditionItem,
     SubmissionCreateRequest,
     UnderwriterSubmissionOut,
+    UnderwriterWalletOut,
+    WalletTransactionOut,
 )
 from app.schemas.support import AnalyticsSummaryResponse, BreachRankItem, DailyActivityPoint
 from app.schemas.steps import (
@@ -31,6 +43,7 @@ from app.schemas.steps import (
     ClientCreateRequest,
     ClientDetailResponse,
     ClientSummaryResponse,
+    ClientUpdateRequest,
     ExtractionMetadata,
     JsonProfileImportRequest,
     JsonProfileImportResponse,
@@ -55,6 +68,7 @@ from app.services.vector_store import get_vector_store, parse_manual_markdown
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/clients", tags=["Clients & Risk Assessment"])
+FLAT_SUBMISSION_COMMISSION_INR = 1000
 
 
 def _validate_step_number(step_number: int) -> None:
@@ -63,6 +77,16 @@ def _validate_step_number(step_number: int) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="step_number must be between 1 and 4.",
         )
+
+
+def _generate_unique_file_id(db: Session) -> str:
+    """Generate a guaranteed-unique 15-digit numeric File ID across existing clients."""
+    for _ in range(25):
+        candidate = _generate_file_id()
+        exists = db.query(Client.id).filter(Client.file_id == candidate).first()
+        if not exists:
+            return candidate
+    raise RuntimeError("Failed to allocate unique 15-digit File ID.")
 
 
 def _serialize_client_detail(db: Session, client: Client) -> ClientDetailResponse:
@@ -95,9 +119,13 @@ def _serialize_client_detail(db: Session, client: Client) -> ClientDetailRespons
         .order_by(AssessmentAudit.created_at.desc())
         .first()
     )
+    owner = db.query(User).filter(User.id == client.underwriter_id).first()
     return ClientDetailResponse(
         id=client.id,
+        file_id=client.file_id,
         underwriter_id=client.underwriter_id,
+        underwriter_name=owner.full_name if owner else None,
+        underwriter_email=owner.email if owner else None,
         display_name=client.display_name,
         slug=client.slug,
         created_at=client.created_at,
@@ -110,6 +138,7 @@ def _serialize_client_detail(db: Session, client: Client) -> ClientDetailRespons
 @router.get("", response_model=list[ClientSummaryResponse])
 def list_clients(
     response: Response,
+    q: str | None = Query(default=None, description="Search by 15-digit File ID or client name"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -118,6 +147,15 @@ def list_clients(
     base_query = db.query(Client)
     if current_user.role != "ADMIN":
         base_query = base_query.filter(Client.underwriter_id == current_user.id)
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        base_query = base_query.filter(
+            or_(
+                Client.file_id.ilike(needle),
+                Client.display_name.ilike(needle),
+                Client.slug.ilike(needle),
+            )
+        )
 
     total = base_query.count()
     response.headers["X-Total-Count"] = str(total)
@@ -126,6 +164,8 @@ def list_clients(
         return []
 
     client_ids = [c.id for c in clients]
+    uw_ids = list({c.underwriter_id for c in clients})
+    uw_map = {u.id: u for u in db.query(User).filter(User.id.in_(uw_ids)).all()} if uw_ids else {}
     step_rows = db.query(ClientStepData).filter(ClientStepData.client_id.in_(client_ids)).all()
     steps_by_client: dict[str, list[ClientStepData]] = {}
     for row in step_rows:
@@ -148,10 +188,14 @@ def list_clients(
         completed = sum(1 for s in c_steps if s.status in {"UPLOADED", "MANUAL", "SKIPPED"})
         skipped = sum(1 for s in c_steps if s.status == "SKIPPED")
         latest_audit = latest_audit_by_client.get(c.id)
+        owner = uw_map.get(c.underwriter_id)
         summaries.append(
             ClientSummaryResponse(
                 id=c.id,
+                file_id=c.file_id,
                 underwriter_id=c.underwriter_id,
+                underwriter_name=owner.full_name if owner else None,
+                underwriter_email=owner.email if owner else None,
                 display_name=c.display_name,
                 slug=c.slug,
                 completed_steps=completed,
@@ -397,6 +441,7 @@ def get_analytics_summary(
 def _serialize_submission(
     sub: UnderwriterSubmission,
     client_name: str,
+    file_id: str | None,
     uw_name: str,
     uw_email: str,
     audit: AssessmentAudit | None,
@@ -404,6 +449,7 @@ def _serialize_submission(
     return UnderwriterSubmissionOut(
         id=sub.id,
         client_id=sub.client_id,
+        file_id=file_id,
         client_name=client_name,
         underwriter_id=sub.underwriter_id,
         underwriter_name=uw_name,
@@ -433,7 +479,7 @@ def get_my_submissions(
         .all()
     )
     client_map = {
-        c.id: c.display_name
+        c.id: c
         for c in db.query(Client).filter(Client.id.in_([r.client_id for r in rows])).all()
     } if rows else {}
     audit_ids = [r.assessment_id for r in rows if r.assessment_id]
@@ -445,7 +491,8 @@ def get_my_submissions(
     serialized = [
         _serialize_submission(
             r,
-            client_name=client_map.get(r.client_id, "Client"),
+            client_name=client_map[r.client_id].display_name if r.client_id in client_map else "Client",
+            file_id=client_map[r.client_id].file_id if r.client_id in client_map else None,
             uw_name=current_user.full_name,
             uw_email=current_user.email,
             audit=audit_map.get(r.assessment_id) if r.assessment_id else None,
@@ -453,6 +500,98 @@ def get_my_submissions(
         for r in rows
     ]
     return MySubmissionsResponse(submitted_count=len(serialized), submissions=serialized)
+
+
+@router.get("/rework", response_model=list[UnderwriterSubmissionOut])
+def get_my_rework_files(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[UnderwriterSubmissionOut]:
+    """Return all files sent back by Admin for recheck (status == ADMIN_RETURNED) for the logged-in underwriter."""
+    rows = (
+        db.query(UnderwriterSubmission)
+        .filter(
+            UnderwriterSubmission.underwriter_id == current_user.id,
+            UnderwriterSubmission.status == "ADMIN_RETURNED",
+        )
+        .order_by(UnderwriterSubmission.reviewed_at.desc(), UnderwriterSubmission.submitted_at.desc())
+        .all()
+    )
+    if not rows:
+        return []
+    client_map = {
+        c.id: c
+        for c in db.query(Client).filter(Client.id.in_([r.client_id for r in rows])).all()
+    }
+    audit_ids = [r.assessment_id for r in rows if r.assessment_id]
+    audit_map = {
+        a.id: a
+        for a in db.query(AssessmentAudit).filter(AssessmentAudit.id.in_(audit_ids)).all()
+    } if audit_ids else {}
+
+    return [
+        _serialize_submission(
+            r,
+            client_name=client_map[r.client_id].display_name if r.client_id in client_map else "Client",
+            file_id=client_map[r.client_id].file_id if r.client_id in client_map else None,
+            uw_name=current_user.full_name,
+            uw_email=current_user.email,
+            audit=audit_map.get(r.assessment_id) if r.assessment_id else None,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/wallet/me", response_model=UnderwriterWalletOut)
+def get_my_wallet(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UnderwriterWalletOut:
+    """Return the logged-in underwriter's commission wallet balance and ledger history."""
+    all_txns = (
+        db.query(WalletLedger)
+        .filter(WalletLedger.user_id == current_user.id)
+        .order_by(WalletLedger.created_at.desc())
+        .all()
+    )
+    subs = (
+        db.query(UnderwriterSubmission)
+        .filter(UnderwriterSubmission.underwriter_id == current_user.id)
+        .all()
+    )
+    total_credited = sum(int(t.amount_inr) for t in all_txns if t.transaction_type == "CREDIT")
+    total_deducted = sum(int(t.amount_inr) for t in all_txns if t.transaction_type == "DEDUCTION")
+    live_balance = total_credited - total_deducted
+    if int(getattr(current_user, "wallet_balance_inr", 0) or 0) != live_balance:
+        current_user.wallet_balance_inr = live_balance
+        db.commit()
+    return UnderwriterWalletOut(
+        user_id=current_user.id,
+        full_name=current_user.full_name,
+        email=current_user.email,
+        designation=getattr(current_user, "designation", None) or "Junior Underwriter",
+        wallet_balance_inr=live_balance,
+        verified_files_count=len(subs),
+        submitted_files_count=len(subs),
+        returned_count=sum(1 for s in subs if s.status == "ADMIN_RETURNED"),
+        total_credited_inr=total_credited,
+        total_deducted_inr=total_deducted,
+        is_flagged_for_termination=bool(getattr(current_user, "is_flagged_for_termination", False)),
+        termination_reason=getattr(current_user, "termination_reason", None),
+        is_terminated=bool(getattr(current_user, "is_terminated", False)),
+        transactions=[
+            WalletTransactionOut(
+                id=t.id,
+                user_id=t.user_id,
+                transaction_type=t.transaction_type,
+                amount_inr=int(t.amount_inr),
+                reason=t.reason,
+                created_by=t.created_by,
+                created_at=t.created_at,
+            )
+            for t in all_txns[:50]
+        ],
+    )
 
 
 @router.get("/guidelines")
@@ -571,11 +710,26 @@ def list_portfolio_conditions(
 @router.post("", response_model=ClientDetailResponse, status_code=status.HTTP_201_CREATED)
 def create_client(
     payload: ClientCreateRequest,
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ClientDetailResponse:
+    """Admin-only client creation with 15-digit unique File ID and optional underwriter assignment."""
+    target_uw_id = admin.id
+    if payload.underwriter_id:
+        assignee = db.query(User).filter(User.id == payload.underwriter_id).first()
+        if not assignee:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assigned underwriter not found.")
+        if getattr(assignee, "is_terminated", False):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot assign a client to a terminated underwriter.",
+            )
+        target_uw_id = assignee.id
+
     client = Client(
-        underwriter_id=current_user.id,
+        file_id=_generate_unique_file_id(db),
+        underwriter_id=target_uw_id,
+        created_by_admin_id=admin.id,
         display_name=payload.display_name.strip(),
         slug=None,
     )
@@ -601,7 +755,9 @@ def import_json_profile(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     client = Client(
+        file_id=_generate_unique_file_id(db),
         underwriter_id=current_user.id,
+        created_by_admin_id=current_user.id if current_user.role == "ADMIN" else None,
         display_name=display_name,
         slug=None,
     )
@@ -648,11 +804,48 @@ def get_client(
     return _serialize_client_detail(db, client)
 
 
+@router.patch("/{client_id}", response_model=ClientDetailResponse)
+def update_client(
+    client_id: str,
+    payload: ClientUpdateRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ClientDetailResponse:
+    """Admin-only client edit & underwriter reassignment (regenerates a unique 15-digit File ID on reassignment)."""
+    client = db.query(Client).filter(Client.id == client_id).first()
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
+
+    if payload.display_name is not None:
+        client.display_name = payload.display_name.strip()
+    if payload.underwriter_id is not None and payload.underwriter_id != client.underwriter_id:
+        assignee = db.query(User).filter(User.id == payload.underwriter_id).first()
+        if not assignee:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assigned underwriter not found.")
+        if getattr(assignee, "is_terminated", False):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot assign a client to a terminated underwriter.",
+            )
+        client.underwriter_id = assignee.id
+        client.file_id = _generate_unique_file_id(db)
+
+    client.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(client)
+    return _serialize_client_detail(db, client)
+
+
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_client(
-    client: Client = Depends(get_owned_client),
+    client_id: str,
+    _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> None:
+    """Admin-only client deletion."""
+    client = db.query(Client).filter(Client.id == client_id).first()
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
     try:
         get_vector_store().delete_client_documents(client_id=client.id)
     except Exception as exc:
@@ -1215,12 +1408,39 @@ def submit_client_decision(
         status="SUBMITTED",
     )
     db.add(sub)
+
+    # Flat ₹1,000 commission credit per unique client file (guarded against duplicate double-submit credits)
+    credit_marker = f"File #{client.file_id}"
+    already_credited = (
+        db.query(WalletLedger.id)
+        .filter(
+            WalletLedger.user_id == current_user.id,
+            WalletLedger.transaction_type == "CREDIT",
+            WalletLedger.reason.ilike(f"%{credit_marker}%"),
+        )
+        .first()
+    )
+    if already_credited is None:
+        credit_entry = WalletLedger(
+            user_id=current_user.id,
+            transaction_type="CREDIT",
+            amount_inr=FLAT_SUBMISSION_COMMISSION_INR,
+            reason=f"Flat commission credit for {credit_marker} ({client.display_name})",
+            created_by="system",
+        )
+        db.add(credit_entry)
+        current_user.wallet_balance_inr = (
+            int(getattr(current_user, "wallet_balance_inr", 0) or 0) + FLAT_SUBMISSION_COMMISSION_INR
+        )
+        db.add(current_user)
+
     db.commit()
     db.refresh(sub)
 
     return _serialize_submission(
         sub,
         client_name=client.display_name,
+        file_id=client.file_id,
         uw_name=current_user.full_name,
         uw_email=current_user.email,
         audit=latest_audit,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -16,6 +17,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _generate_file_id() -> str:
+    """Generate a 15-digit numeric file identifier (YYYYMMDD + 7 secure random digits)."""
+    date_prefix = datetime.now(timezone.utc).strftime("%Y%m%d")
+    suffix = secrets.randbelow(10_000_000)
+    return f"{date_prefix}{suffix:07d}"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -24,6 +32,11 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="UNDERWRITER")  # ADMIN | UNDERWRITER
+    designation: Mapped[str] = mapped_column(String(64), nullable=False, default="Junior Underwriter")
+    wallet_balance_inr: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_flagged_for_termination: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    termination_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_terminated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -41,12 +54,20 @@ class Client(Base):
     __tablename__ = "clients"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    file_id: Mapped[str] = mapped_column(
+        String(15),
+        unique=True,
+        index=True,
+        nullable=False,
+        default=_generate_file_id,
+    )
     underwriter_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
+    created_by_admin_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -248,6 +269,7 @@ class SupportTicket(Base):
         nullable=False,
         default="OPEN",
     )  # OPEN | WAITING_ON_USER | CLOSED
+    closed_by_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -330,3 +352,45 @@ class UnderwriterSubmission(Base):
     client: Mapped["Client"] = relationship()
     underwriter: Mapped["User"] = relationship()
     assessment: Mapped["AssessmentAudit | None"] = relationship()
+
+
+class WalletLedger(Base):
+    __tablename__ = "wallet_ledger"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    transaction_type: Mapped[str] = mapped_column(String(32), nullable=False, default="DEDUCTION")  # DEDUCTION | CREDIT | PAYOUT
+    amount_inr: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    user: Mapped["User"] = relationship()
+
+
+
+class ClientLead(Base):
+    __tablename__ = "client_leads"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    phone: Mapped[str] = mapped_column(String(64), nullable=False)
+    city_state: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    business_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), index=True, nullable=False, default="NEW")  # NEW | CONTACTED | ONBOARDED
+    onboarded_client_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("clients.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    onboarded_file_id: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
