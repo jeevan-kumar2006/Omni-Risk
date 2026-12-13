@@ -14,16 +14,18 @@ class Settings(BaseSettings):
     APP_NAME: str = "Omni Risk — Indian Commercial P&C Underwriting Copilot"
     APP_VERSION: str = "1.0.0"
 
-    # Gemini API Configuration
+    # Gemini Embeddings Configuration (kept strictly for vector embeddings)
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.8-flash"
-    GEMINI_FALLBACK_MODELS: str = ""
     GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
 
-    # Backup Groq API Configuration (fallback when Gemini Flash fails)
-    GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "openai/gpt-oss-120b"
-    LLM_TIMEOUT_SECONDS: int = 15
+    # NVIDIA NIM LLM Configuration (primary + fallback synthesis & PDF extraction)
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
+    NVIDIA_FALLBACK_MODELS: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_ENABLE_THINKING: bool = False
+    NVIDIA_MAX_TOKENS: int = 4096
+    LLM_TIMEOUT_SECONDS: int = 30
     PROMPT_VERSION: str = "v2.0.0"
 
     # LangSmith Observability (Retrieval & Generation Tracing)
@@ -66,8 +68,15 @@ class Settings(BaseSettings):
     )
 
     @property
-    def gemini_fallback_models_list(self) -> list[str]:
-        return [m.strip() for m in self.GEMINI_FALLBACK_MODELS.split(",") if m.strip() and m.strip() != self.GEMINI_MODEL]
+    def nvidia_fallback_models_list(self) -> list[str]:
+        seen: set[str] = {self.NVIDIA_MODEL}
+        models: list[str] = []
+        for raw in self.NVIDIA_FALLBACK_MODELS.split(","):
+            m = raw.strip()
+            if m and m not in seen:
+                seen.add(m)
+                models.append(m)
+        return models
 
     @property
     def allowed_origins_list(self) -> list[str]:
@@ -80,9 +89,9 @@ class Settings(BaseSettings):
         return bool(key) and key != "your_google_ai_studio_api_key_here"
 
     @property
-    def has_groq_api_key(self) -> bool:
-        key = (self.GROQ_API_KEY or "").strip()
-        return bool(key) and key != "your_groq_api_key_here"
+    def has_nvidia_api_key(self) -> bool:
+        key = (self.NVIDIA_API_KEY or "").strip()
+        return bool(key) and key != "your_nvidia_api_key_here"
 
     @property
     def has_langsmith_api_key(self) -> bool:

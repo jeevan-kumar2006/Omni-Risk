@@ -29,6 +29,7 @@ def test_balanced_brace_json_extraction():
     # First complete balanced object starts at first '{' if balanced, wait — our noisy string has unbalanced '{' before ```json!
     # Verify real LLM output with nested braces in string and trailing commentary:
     real_llm = (
+        "<think>Evaluating {4.2 Cr} internal reasoning...</think>\n"
         "Sure! ```json\n"
         '{"recommended_irdai_product": "BSUS", "overall_risk_tier": "Low", '
         '"applicable_deductible_inr": 5000, "executive_summary": "Value {4.2 Cr} verified."}\n'
@@ -80,8 +81,7 @@ def test_prompt_injection_sanitization_and_multi_axis_validation():
 def test_llm_telemetry_and_timeout_failover(monkeypatch):
     import types
 
-    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini")
-    monkeypatch.setenv("GROQ_API_KEY", "fake-groq")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fake-key")
     get_settings.cache_clear()
 
     expected = _LLMIndianRiskDraft(
@@ -90,43 +90,79 @@ def test_llm_telemetry_and_timeout_failover(monkeypatch):
         applicable_deductible_inr=5000,
         executive_summary="Clean risk.",
     )
-    seen_timeouts: dict[str, int | None] = {}
+    seen_timeouts: dict[str, float | None] = {}
 
-    class _TimeoutGemini:
+    class _MockChatNVIDIA:
         def __init__(self, **kwargs):
-            seen_timeouts["gemini"] = kwargs.get("timeout")
-
-        def with_structured_output(self, _cls, **_kwargs):
-            class _R:
-                def invoke(self, _msgs):
-                    raise TimeoutError("Gemini request timed out after 15s")
-
-            return _R()
-
-    class _GroqOk:
-        def __init__(self, **kwargs):
-            seen_timeouts["groq"] = kwargs.get("timeout")
+            self._model = kwargs["model"]
+            seen_timeouts[self._model] = kwargs.get("timeout")
 
         def invoke(self, _msgs):
+            if self._model == "nvidia/nemotron-3-ultra-550b-a55b":
+                raise TimeoutError("NVIDIA primary timed out after 30s")
+
             class _M:
                 content = expected.model_dump_json()
                 usage_metadata = {"input_tokens": 500, "output_tokens": 100}
 
             return _M()
 
-    g_mod = types.ModuleType("langchain_google_genai")
-    g_mod.ChatGoogleGenerativeAI = _TimeoutGemini
-    q_mod = types.ModuleType("langchain_groq")
-    q_mod.ChatGroq = _GroqOk
-    monkeypatch.setitem(sys.modules, "langchain_google_genai", g_mod)
-    monkeypatch.setitem(sys.modules, "langchain_groq", q_mod)
+    nv_mod = types.ModuleType("langchain_nvidia_ai_endpoints")
+    nv_mod.ChatNVIDIA = _MockChatNVIDIA
+    monkeypatch.setitem(sys.modules, "langchain_nvidia_ai_endpoints", nv_mod)
 
     res = invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
     assert res.fallback_used is True
-    assert res.provider == "groq"
-    assert res.model == "openai/gpt-oss-120b"
+    assert res.provider == "nvidia"
+    assert res.model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
     assert res.input_tokens == 500
     assert res.output_tokens == 100
-    assert res.estimated_cost_usd is not None
-    assert seen_timeouts == {"gemini": 15, "groq": 15}
+    assert seen_timeouts == {
+        "nvidia/nemotron-3-ultra-550b-a55b": 30.0,
+        "nvidia/nemotron-3.5-super-vl-120b-a12b": 30.0,
+    }
+    get_settings.cache_clear()
+
+
+def test_nvidia_primary_success_and_missing_key_error(monkeypatch):
+    import pytest
+    import types
+
+    expected = _LLMIndianRiskDraft(
+        recommended_irdai_product="BLUS",
+        overall_risk_tier="Moderate",
+        applicable_deductible_inr=10000,
+        executive_summary="Primary Nemotron Ultra structured output.",
+    )
+    seen_kwargs: dict = {}
+
+    class _PrimaryOk:
+        def __init__(self, **kwargs):
+            seen_kwargs.update(kwargs)
+
+        def invoke(self, _msgs, **_kw):
+            class _M:
+                content = expected.model_dump_json()
+                usage_metadata = {"input_tokens": 320, "output_tokens": 90}
+
+            return _M()
+
+    nv_mod = types.ModuleType("langchain_nvidia_ai_endpoints")
+    nv_mod.ChatNVIDIA = _PrimaryOk
+    monkeypatch.setitem(sys.modules, "langchain_nvidia_ai_endpoints", nv_mod)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-primary-test")
+    get_settings.cache_clear()
+
+    res = invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
+    assert res.fallback_used is False
+    assert res.provider == "nvidia"
+    assert res.model == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert res.parsed.executive_summary == "Primary Nemotron Ultra structured output."
+    assert seen_kwargs["base_url"] == "https://integrate.api.nvidia.com/v1"
+    assert seen_kwargs["model_kwargs"] == {"chat_template_kwargs": {"enable_thinking": False}}
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="NVIDIA_API_KEY is not configured"):
+        invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
     get_settings.cache_clear()

@@ -183,7 +183,7 @@ def test_pdf_hardening_magic_bytes_size_encrypted_scanned():
 def test_llm_fallback_marks_unverified_and_needs_review(monkeypatch):
     import app.services.llm_client as llm_mod
 
-    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fake-key")
     get_settings.cache_clear()
 
     def _fake_invoke(schema_cls, _prompt):
@@ -203,6 +203,7 @@ def test_llm_fallback_marks_unverified_and_needs_review(monkeypatch):
     assert meta["provenance"] == "PDF_LLM_FALLBACK"
     assert meta["needs_review"] is True
     assert meta["confidence"] < 1.0
+    get_settings.cache_clear()
 
 
 def test_json_import_duplicate_upload_review_and_patch_anti_spoof(isolated_client, tmp_path: Path):

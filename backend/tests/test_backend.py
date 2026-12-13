@@ -125,62 +125,56 @@ def test_config_and_runtime_pins():
     import bcrypt
 
     settings = get_settings()
-    assert settings.GEMINI_MODEL == "gemini-3.8-flash"
-    assert settings.GROQ_MODEL == "openai/gpt-oss-120b"
+    assert settings.NVIDIA_MODEL == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert settings.nvidia_fallback_models_list == ["nvidia/nemotron-3.5-super-vl-120b-a12b"]
     assert settings.GEMINI_EMBEDDING_MODEL == "models/gemini-embedding-001"
+    assert not hasattr(settings, "GEMINI_MODEL")
+    assert not hasattr(settings, "GROQ_MODEL")
     assert "http://localhost:5173" in settings.allowed_origins_list
     assert bcrypt.__version__ == "4.0.1"
 
 
-def test_llm_fallback_to_groq_on_gemini_failure(monkeypatch):
+def test_llm_fallback_to_secondary_nvidia_model_on_primary_failure(monkeypatch):
     import sys
     import types
     from app.services.llm_client import invoke_structured_with_fallback
 
-    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
-    monkeypatch.setenv("GROQ_API_KEY", "fake-groq-key")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fake-test-key")
     get_settings.cache_clear()
 
     expected_draft = _LLMIndianRiskDraft(
         recommended_irdai_product="BSUS",
         overall_risk_tier="Low",
         applicable_deductible_inr=5000,
-        executive_summary="Groq fallback succeeded.",
+        executive_summary="NVIDIA fallback succeeded.",
     )
 
-    class _FailingGeminiLLM:
-        def __init__(self, **_kwargs):
-            pass
+    captured_calls: list[dict] = []
 
-        def with_structured_output(self, _cls):
-            class _FailRunnable:
-                def invoke(self, _prompt: str):
-                    raise RuntimeError("429 Gemini quota exceeded")
-            return _FailRunnable()
-
-    captured_groq_kwargs = {}
-
-    class _WorkingGroqLLM:
+    class _MockChatNVIDIA:
         def __init__(self, **kwargs):
-            captured_groq_kwargs.update(kwargs)
+            captured_calls.append(kwargs)
+            self._model = kwargs.get("model")
 
-        def invoke(self, _prompt: str):
+        def invoke(self, _messages):
+            if self._model == "nvidia/nemotron-3-ultra-550b-a55b":
+                raise RuntimeError("503 Primary NIM unavailable")
+
             class _Msg:
                 content = f"```json\n{expected_draft.model_dump_json()}\n```"
 
             return _Msg()
 
-    fake_gemini_mod = types.ModuleType("langchain_google_genai")
-    fake_gemini_mod.ChatGoogleGenerativeAI = _FailingGeminiLLM
-    fake_groq_mod = types.ModuleType("langchain_groq")
-    fake_groq_mod.ChatGroq = _WorkingGroqLLM
-
-    monkeypatch.setitem(sys.modules, "langchain_google_genai", fake_gemini_mod)
-    monkeypatch.setitem(sys.modules, "langchain_groq", fake_groq_mod)
+    fake_nvidia_mod = types.ModuleType("langchain_nvidia_ai_endpoints")
+    fake_nvidia_mod.ChatNVIDIA = _MockChatNVIDIA
+    monkeypatch.setitem(sys.modules, "langchain_nvidia_ai_endpoints", fake_nvidia_mod)
 
     result = invoke_structured_with_fallback(_LLMIndianRiskDraft, "test prompt")
-    assert result.executive_summary == "Groq fallback succeeded."
-    assert captured_groq_kwargs["model"] == "openai/gpt-oss-120b"
+    assert result.executive_summary == "NVIDIA fallback succeeded."
+    assert [c["model"] for c in captured_calls] == [
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    ]
     get_settings.cache_clear()
 
 
@@ -260,7 +254,10 @@ def test_auth_rbac_and_tenant_isolation(isolated_env):
         h = client.get("/health")
         assert h.status_code == 200
         assert h.json()["global_clauses_count"] == 19
-        assert h.json()["model"] == "gemini-3.8-flash"
+        assert h.json()["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert h.json()["backup_model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        assert h.json()["embedding_model"] == "models/gemini-embedding-001"
+        assert "groq_api_key_configured" not in h.json()
 
         # Login Priya (UNDERWRITER)
         u_res = client.post(

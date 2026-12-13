@@ -1,7 +1,8 @@
-"""Structured-output LLM client with timeouts, telemetry, balanced JSON extraction & Gemini->Groq fallback."""
+"""Structured-output LLM client with timeouts, telemetry, balanced JSON extraction & NVIDIA NIM fallback."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -9,6 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import traceable
 from pydantic import BaseModel
@@ -20,10 +22,9 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 # Approximate per-1M token USD pricing where documented; None when unknown
-_MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "gemini-3.8-flash": (0.10, 0.40),
-    "openai/gpt-oss-120b": (0.15, 0.60),
-}
+_MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {}
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass
@@ -51,9 +52,21 @@ class LLMCallResult(Generic[T]):
         }
 
 
+def _strip_thinking_blocks(raw_text: str) -> str:
+    """Remove `<think>...</think>` reasoning blocks if emitted by hybrid reasoning models."""
+    cleaned = _THINK_BLOCK_RE.sub("", raw_text)
+    # Handle truncated unclosed <think> prefix before JSON if present
+    lower = cleaned.lower()
+    if "<think>" in lower and "</think>" not in lower:
+        brace_idx = cleaned.find("{")
+        if brace_idx != -1:
+            cleaned = cleaned[brace_idx:]
+    return cleaned.strip()
+
+
 def _extract_json_object(raw_text: str) -> str:
     """Extract the first complete balanced JSON object from LLM text output."""
-    text = raw_text.strip()
+    text = _strip_thinking_blocks(raw_text)
     start = text.find("{")
     if start == -1:
         return text
@@ -83,6 +96,13 @@ def _extract_json_object(raw_text: str) -> str:
     return text[start:]
 
 
+def _compute_cost(in_tok: int | None, out_tok: int | None, model: str) -> float | None:
+    if in_tok is not None and out_tok is not None and model in _MODEL_PRICING_PER_1M:
+        in_rate, out_rate = _MODEL_PRICING_PER_1M[model]
+        return round((in_tok * in_rate + out_tok * out_rate) / 1_000_000.0, 6)
+    return None
+
+
 def _extract_token_usage(raw_msg: Any, model: str) -> tuple[int | None, int | None, float | None]:
     in_tok: int | None = None
     out_tok: int | None = None
@@ -97,11 +117,45 @@ def _extract_token_usage(raw_msg: Any, model: str) -> tuple[int | None, int | No
             in_tok = tu.get("prompt_tokens")
             out_tok = tu.get("completion_tokens")
 
-    cost: float | None = None
-    if in_tok is not None and out_tok is not None and model in _MODEL_PRICING_PER_1M:
-        in_rate, out_rate = _MODEL_PRICING_PER_1M[model]
-        cost = round((in_tok * in_rate + out_tok * out_rate) / 1_000_000.0, 6)
-    return in_tok, out_tok, cost
+    return in_tok, out_tok, _compute_cost(in_tok, out_tok, model)
+
+
+def _extract_callback_usage(
+    handler: UsageMetadataCallbackHandler, model: str
+) -> tuple[int | None, int | None, float | None]:
+    usage_map = getattr(handler, "usage_metadata", None) or {}
+    if not isinstance(usage_map, dict) or not usage_map:
+        return None, None, None
+    in_total = 0
+    out_total = 0
+    found = False
+    for entry in usage_map.values():
+        if isinstance(entry, dict):
+            in_val = entry.get("input_tokens")
+            out_val = entry.get("output_tokens")
+            if in_val is not None or out_val is not None:
+                in_total += int(in_val or 0)
+                out_total += int(out_val or 0)
+                found = True
+    if not found:
+        return None, None, None
+    return in_total, out_total, _compute_cost(in_total, out_total, model)
+
+
+def _invoke_with_optional_callbacks(
+    runnable: Any, messages: list[Any], callback_handler: UsageMetadataCallbackHandler
+) -> Any:
+    try:
+        sig = inspect.signature(runnable.invoke)
+        accepts_config = "config" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_config = False
+
+    if accepts_config:
+        return runnable.invoke(messages, config={"callbacks": [callback_handler]})
+    return runnable.invoke(messages)
 
 
 _INJECTION_REGEX = re.compile(
@@ -122,6 +176,52 @@ def sanitize_untrusted_text(text: str, max_chars: int = 12000) -> str:
     return cleaned
 
 
+def _invoke_nvidia_candidate(
+    schema_cls: type[T],
+    nvidia_llm: Any,
+    model_name: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> tuple[T, int | None, int | None, float | None]:
+    """Invoke a single NVIDIA NIM model using schema-grounded JSON output + Pydantic validation."""
+    if not hasattr(nvidia_llm, "invoke") and hasattr(nvidia_llm, "with_structured_output"):
+        messages = (
+            [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
+            if system_prompt
+            else [HumanMessage(content=user_prompt)]
+        )
+        usage_cb = UsageMetadataCallbackHandler()
+        structured = nvidia_llm.with_structured_output(schema_cls)
+        res = _invoke_with_optional_callbacks(structured, messages, usage_cb)
+        if res is None:
+            raise ValueError(f"NVIDIA structured output ({model_name}) returned None.")
+        in_tok, out_tok, cost = _extract_callback_usage(usage_cb, model_name)
+        return res, in_tok, out_tok, cost
+
+    # Use direct chat completion + explicit JSON schema + balanced-brace extraction.
+    # Avoids ChatNVIDIA.with_structured_output() sending `nvext.guided_json` which NIM
+    # endpoints such as nvidia/nemotron-3-ultra-550b-a55b reject with HTTP 400.
+    schema_json = json.dumps(schema_cls.model_json_schema(), indent=2)
+    json_user_prompt = (
+        f"{user_prompt}\n\n"
+        "IMPORTANT: Respond ONLY with a single valid JSON object matching this exact JSON Schema "
+        "(no markdown fences, no commentary):\n"
+        f"{schema_json}"
+    )
+    json_messages = (
+        [SystemMessage(content=system_prompt), HumanMessage(content=json_user_prompt)]
+        if system_prompt
+        else [HumanMessage(content=json_user_prompt)]
+    )
+    raw_msg = nvidia_llm.invoke(json_messages)
+    content = raw_msg.content if hasattr(raw_msg, "content") else str(raw_msg)
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    parsed = schema_cls.model_validate_json(_extract_json_object(str(content)))
+    in_tok, out_tok, cost = _extract_token_usage(raw_msg, model_name)
+    return parsed, in_tok, out_tok, cost
+
+
 @traceable(run_type="chain", name="llm_structured_with_fallback")
 def invoke_structured_messages_with_fallback(
     schema_cls: type[T],
@@ -129,7 +229,7 @@ def invoke_structured_messages_with_fallback(
     user_prompt: str,
     llm_override: Any | None = None,
 ) -> LLMCallResult[T]:
-    """Invoke primary Gemini Flash with System/Human message separation, timeouts & Groq fallback."""
+    """Invoke primary NVIDIA NIM model with System/Human message separation, timeouts & NIM fallback."""
     settings = get_settings()
     t0 = time.perf_counter()
 
@@ -146,109 +246,53 @@ def invoke_structured_messages_with_fallback(
         )
 
     configure_langsmith(settings)
-    gemini_error: Exception | None = None
-    messages = (
-        [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
-        if system_prompt
-        else [HumanMessage(content=user_prompt)]
-    )
 
-    if settings.has_gemini_api_key:
-        from langchain_google_genai import ChatGoogleGenerativeAI
+    if not settings.has_nvidia_api_key:
+        raise RuntimeError("NVIDIA_API_KEY is not configured. Set NVIDIA_API_KEY in .env.")
 
-        gemini_candidates = [settings.GEMINI_MODEL, *settings.gemini_fallback_models_list]
-        for model_name in gemini_candidates:
-            try:
-                gemini_llm = ChatGoogleGenerativeAI(
-                    model=model_name,
-                    google_api_key=settings.GEMINI_API_KEY,
-                    temperature=0.0,
-                    timeout=settings.LLM_TIMEOUT_SECONDS,
-                    max_retries=2,
-                )
-                structured = gemini_llm.with_structured_output(schema_cls, include_raw=True)
-                res = structured.invoke(messages)
-                if isinstance(res, dict) and "parsed" in res:
-                    parsed = res["parsed"]
-                    if parsed is None:
-                        raise ValueError(f"Gemini returned unparseable structured output: {res.get('parsing_error')}")
-                    in_tok, out_tok, cost = _extract_token_usage(res.get("raw"), model_name)
-                else:
-                    parsed = res
-                    in_tok = out_tok = cost = None
-                return LLMCallResult(
-                    parsed=parsed,
-                    provider="gemini",
-                    model=model_name,
-                    prompt_version=settings.PROMPT_VERSION,
-                    latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
-                    fallback_used=False,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    estimated_cost_usd=cost,
-                )
-            except Exception as exc:
-                gemini_error = exc
-                logger.warning("Gemini LLM (%s) failed (%s). Trying next fallback.", model_name, exc)
+    from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
-    if settings.has_groq_api_key:
+    candidates = [settings.NVIDIA_MODEL, *settings.nvidia_fallback_models_list]
+    errors: list[str] = []
+    last_exc: Exception | None = None
+
+    for idx, model_name in enumerate(candidates):
         try:
-            from langchain_groq import ChatGroq
-
-            groq_llm = ChatGroq(
-                model=settings.GROQ_MODEL,
-                api_key=settings.GROQ_API_KEY,
+            nvidia_llm = ChatNVIDIA(
+                model=model_name,
+                api_key=settings.NVIDIA_API_KEY,
+                base_url=settings.NVIDIA_BASE_URL,
                 temperature=0.0,
-                timeout=settings.LLM_TIMEOUT_SECONDS,
-                max_tokens=8192,
-                reasoning_effort="low",
-                max_retries=1,
+                max_completion_tokens=settings.NVIDIA_MAX_TOKENS,
+                timeout=float(settings.LLM_TIMEOUT_SECONDS),
+                model_kwargs={"chat_template_kwargs": {"enable_thinking": settings.NVIDIA_ENABLE_THINKING}},
             )
-            schema_json = json.dumps(schema_cls.model_json_schema(), indent=2)
-            groq_user_prompt = (
-                f"{user_prompt}\n\n"
-                "IMPORTANT: Respond ONLY with a single valid JSON object matching this exact JSON Schema "
-                "(no markdown fences, no commentary):\n"
-                f"{schema_json}"
+            parsed, in_tok, out_tok, cost = _invoke_nvidia_candidate(
+                schema_cls=schema_cls,
+                nvidia_llm=nvidia_llm,
+                model_name=model_name,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
             )
-            groq_messages = (
-                [SystemMessage(content=system_prompt), HumanMessage(content=groq_user_prompt)]
-                if system_prompt
-                else [HumanMessage(content=groq_user_prompt)]
-            )
-            raw_msg = groq_llm.invoke(groq_messages)
-            content = raw_msg.content if hasattr(raw_msg, "content") else str(raw_msg)
-            if isinstance(content, list):
-                content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
-            parsed = schema_cls.model_validate_json(_extract_json_object(str(content)))
-            in_tok, out_tok, cost = _extract_token_usage(raw_msg, settings.GROQ_MODEL)
             return LLMCallResult(
                 parsed=parsed,
-                provider="groq",
-                model=settings.GROQ_MODEL,
+                provider="nvidia",
+                model=model_name,
                 prompt_version=settings.PROMPT_VERSION,
                 latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
-                fallback_used=gemini_error is not None,
+                fallback_used=(idx > 0),
                 input_tokens=in_tok,
                 output_tokens=out_tok,
                 estimated_cost_usd=cost,
             )
-        except Exception as groq_exc:
-            if gemini_error is not None:
-                raise RuntimeError(
-                    f"Both primary Gemini ({settings.GEMINI_MODEL}) and backup Groq ({settings.GROQ_MODEL}) failed. "
-                    f"Gemini error: {gemini_error} | Groq error: {groq_exc}"
-                ) from groq_exc
-            raise RuntimeError(f"Backup Groq ({settings.GROQ_MODEL}) failed: {groq_exc}") from groq_exc
-
-    if gemini_error is not None:
-        raise RuntimeError(
-            f"Primary Gemini ({settings.GEMINI_MODEL}) failed ({gemini_error}) and GROQ_API_KEY is not configured for fallback."
-        ) from gemini_error
+        except Exception as exc:
+            last_exc = exc
+            errors.append(f"{model_name}: {exc}")
+            logger.warning("NVIDIA NIM LLM (%s) failed (%s). Trying next fallback.", model_name, exc)
 
     raise RuntimeError(
-        "Neither GEMINI_API_KEY nor GROQ_API_KEY is configured. Set GEMINI_API_KEY (and optional backup GROQ_API_KEY) in .env."
-    )
+        f"All NVIDIA NIM models failed ({' | '.join(errors)})."
+    ) from last_exc
 
 
 def invoke_structured_with_fallback(

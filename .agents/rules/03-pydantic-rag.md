@@ -90,7 +90,7 @@ class Step4ClaimsLedger(BaseModel):
 
 ## 3. Deterministic Output Schema (`IndianRiskBrief`)
 
-The LangChain single-agent call MUST use `llm.with_structured_output(IndianRiskBrief)` (with `gemini-3.8-flash`, `temperature=0.0` for determinism) and pass strict Pydantic v2 validation before returning to the client.
+The LangChain single-agent call MUST use `llm.with_structured_output(IndianRiskBrief)` (with `nvidia/nemotron-3-ultra-550b-a55b` and `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback, `temperature=0.0` for determinism) and pass strict Pydantic v2 validation before returning to the client.
 
 ```python
 class GuidelineBreach(BaseModel):

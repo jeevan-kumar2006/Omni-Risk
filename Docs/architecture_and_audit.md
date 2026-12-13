@@ -21,7 +21,7 @@
 | 4-Step PDF Onboarding, Hardening & Explicit `SKIP` | `clients.py`, `pdf_parser.py` (`extract_pdf_with_metadata`) | `test_ingestion.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
 | 4 Core Pillars (Roof Age `CL-4.1`/`4.2`, Fire Safety `CL-3.1`–`3.3`, Flood/Seismic `CL-5.1`/`5.2`, Loss `CL-6.1`/`6.2`) | `backend/app/services/underwriting/` (`8` modules) | `test_underwriting.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
 | `>85%` Decision Accuracy Across Diverse Scenarios (Synopsis KPI) | `backend/app/services/underwriting/`, `data/eval/holdout_cases.json` | `run_evaluation.py` (`100.0%` Dev, `100.0%` Holdout) | **IMPLEMENTED & VERIFIED** |
-| `<20s` Execution Speed SLA (Synopsis + Guide KPI) | Split-pipeline SQLite JSON + Hybrid RAG + 15s LLM timeout | `run_evaluation.py`, `verify_demo_scenarios.py` | **IMPLEMENTED & VERIFIED** |
+| `<20s` Execution Speed SLA (Synopsis + Guide KPI) | Split-pipeline SQLite JSON + Hybrid RAG + 30s LLM timeout | `run_evaluation.py`, `verify_demo_scenarios.py` | **IMPLEMENTED & VERIFIED** |
 | Zero-Code Policy Updates (Vector KB + Versioned Parameters) | `rule_registry.py`, `admin.py`, `PolicyVersion` ORM | `test_underwriting.py`, `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
 | Modular Vector DB & Hybrid BM25 + Dense Dual-Namespace RAG | `vector_store.py`, `query_builder.py` | `test_rag.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
 | Pydantic Zero Schema Drift & Hallucination Guardrails | `llm_client.py`, `risk_engine.py`, `risk_brief.py` | `test_llm_guardrails.py`, `test_adversarial.py` | **IMPLEMENTED & VERIFIED** |
@@ -54,7 +54,7 @@ Layer 4: Attribute-Driven Hybrid Query Builder + Dual-Namespace ChromaDB (BM25 +
    ▼
 Layer 5: Grounded LLM Synthesis + Multi-Axis Guardrails (`llm_client.py` + `risk_engine.py`)
    ├── Wraps untrusted applicant JSON/snippets inside `<untrusted_applicant_data>` with directive filtering
-   ├── Calls `gemini-3.8-flash` (timeout=15s) -> fallback `openai/gpt-oss-120b` (Groq) -> LangSmith traced
+   ├── Calls `nvidia/nemotron-3-ultra-550b-a55b` (timeout=30s) -> fallback `nvidia/nemotron-3.5-super-vl-120b-a12b` (NVIDIA NIM) -> LangSmith traced
    └── Strips ungrounded `CL-x.y` citations; locks tier/product/deductible/breaches to deterministic engine
    │
    ▼

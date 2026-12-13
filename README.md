@@ -5,7 +5,7 @@
 > **Team:** Anagha K G (`4JN24CS009`), B S Nithya (`4JN24CS024`), Jeevan Kumar A (`4JN24CS062`), Karthik Kumar M (`4JN24CS065`)  
 > **Guide:** Dr. Benakappa S M (Associate Professor, Dept. of CS&E)
 
-Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis (`gemini-3.8-flash` + Groq `openai/gpt-oss-120b` fallback)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Underwriter Workbench & Admin Governance Portal.
+Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis (`nvidia/nemotron-3-ultra-550b-a55b` + `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback via NVIDIA NIM)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Underwriter Workbench & Admin Governance Portal.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart TB
         DET["Deterministic 5-State Underwriting Engine<br/>(PASS | BREACH | UNKNOWN | N/A | INSUFFICIENT)<br/>Roof Age, Fire Safety, Flood/Seismic, Claims, IRDAI"]
         QB["Attribute-Driven Query Builder"]
         RAG["Dual-Namespace ChromaDB (Hybrid BM25 + Dense RRF)<br/>1. global_indian_pc_rules (CL-1.1..CL-7.4)<br/>2. client_documents (strict client_id filter)"]
-        LLM["LangChain Structured LLM<br/>Primary: gemini-3.8-flash (15s timeout)<br/>Fallback: Groq openai/gpt-oss-120b<br/>Tracing: LangSmith"]
+        LLM["LangChain Structured LLM<br/>Primary: nvidia/nemotron-3-ultra-550b-a55b<br/>Fallback: nvidia/nemotron-3.5-super-vl-120b-a12b<br/>Tracing: LangSmith"]
         GUARD["Multi-Axis Guardrails & Pydantic IndianRiskBrief<br/>Injection Fencing + Ungrounded Clause Stripping<br/>Zero Schema Drift"]
     end
 
@@ -62,7 +62,7 @@ flowchart TB
 2. **Layer 2 — Hardened 4-Step PDF Onboarding & Normalized JSON Import**: Supports both direct JSON ingestion (`POST /api/clients/import-json`) and per-step PDF upload (`pypdf` + `pdfplumber` + flagged LLM fallback) with 10 MB size cap, `%PDF-` magic-byte validation, SHA-256 checksums, encrypted/scanned PDF rejection (`OCR_REQUIRED`), human extraction approval, and explicit `SKIP` flags.
 3. **Layer 3 — Deterministic 5-State Underwriting Engine**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters.
 4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Combines lexical BM25 and `models/gemini-embedding-001` dense vectors via Reciprocal Rank Fusion (`rrf_k = 10.0`), separating `global_indian_pc_rules` from tenant-isolated `client_documents` (`where={"client_id": client_id}`).
-5. **Layer 5 — Guarded LangChain LLM Orchestration**: Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs `gemini-3.8-flash` with automatic fallback to Groq `openai/gpt-oss-120b`, strips ungrounded clause citations, and locks risk tier/product/deductible/breaches to deterministic outputs.
+5. **Layer 5 — Guarded LangChain LLM Orchestration**: Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs `nvidia/nemotron-3-ultra-550b-a55b` via NVIDIA NIM with automatic fallback to `nvidia/nemotron-3.5-super-vl-120b-a12b`, strips ungrounded clause citations, and locks risk tier/product/deductible/breaches to deterministic outputs.
 6. **Layer 6 — Persistent Audit Store & React Workbench**: Versioned `AssessmentAudit` snapshots, side-by-side comparison, non-destructive What-If simulation, backend-enforced `BindingCondition` workflow (`OPEN → EVIDENCE_SUBMITTED → VERIFIED / WAIVED`), JSON/Markdown/Print report exports, and live Admin rulebook governance.
 
 ---
@@ -109,7 +109,7 @@ flowchart TB
 ### 1. Environment Configuration
 ```powershell
 Copy-Item .env.example .env
-# Set GEMINI_API_KEY (and optional GROQ_API_KEY, LANGSMITH_API_KEY) inside .env
+# Set NVIDIA_API_KEY and GEMINI_API_KEY (for embeddings) plus optional LANGSMITH_API_KEY inside .env
 ```
 
 ### 2. Backend (Python 3.11+)

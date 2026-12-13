@@ -6,7 +6,7 @@ Pydantic schema validity, unsupported-claim rate, and latency percentiles (p50/p
 
 Usage:
     python backend/scripts/run_evaluation.py
-    python backend/scripts/run_evaluation.py --live   # Optional live Gemini/Groq benchmark
+    python backend/scripts/run_evaluation.py --live   # Optional live Gemini embeddings benchmark
 """
 
 from __future__ import annotations

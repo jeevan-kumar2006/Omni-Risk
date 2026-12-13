@@ -49,7 +49,7 @@ def create_app() -> FastAPI:
         version=settings.APP_VERSION,
         description=(
             "India-exclusive multi-tenant Commercial P&C Pre-Underwriting Risk Triage Copilot "
-            "powered by Dual-Namespace ChromaDB RAG, LangChain (gemini-3.8-flash), and Pydantic v2."
+            "powered by Dual-Namespace ChromaDB RAG, LangChain (nvidia/nemotron-3-ultra-550b-a55b), and Pydantic v2."
         ),
         lifespan=lifespan,
     )
@@ -141,13 +141,15 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["Health"])
     def health_check():
         vs = get_vector_store()
+        fallback_models = settings.nvidia_fallback_models_list
         return {
             "status": "ok",
-            "model": settings.GEMINI_MODEL,
-            "backup_model": settings.GROQ_MODEL,
+            "model": settings.NVIDIA_MODEL,
+            "backup_model": fallback_models[0] if fallback_models else None,
+            "fallback_models": fallback_models,
             "embedding_model": settings.GEMINI_EMBEDDING_MODEL,
+            "nvidia_api_key_configured": settings.has_nvidia_api_key,
             "gemini_api_key_configured": settings.has_gemini_api_key,
-            "groq_api_key_configured": settings.has_groq_api_key,
             "langsmith_tracing_enabled": settings.LANGSMITH_TRACING and settings.has_langsmith_api_key,
             "langsmith_project": settings.LANGSMITH_PROJECT,
             "global_clauses_count": vs.global_count(),

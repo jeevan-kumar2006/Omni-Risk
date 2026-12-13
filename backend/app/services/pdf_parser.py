@@ -429,10 +429,10 @@ def _deterministic_step4(raw_text: str, filename: str) -> tuple[Step4ClaimsLedge
 
 def _llm_fallback_extract(step_number: int, raw_text: str, filename: str) -> tuple[Any, ExtractionMetadata]:
     settings = get_settings()
-    if not (settings.has_gemini_api_key or settings.has_groq_api_key):
+    if not settings.has_nvidia_api_key:
         raise ValueError(
             f"Could not deterministically parse all required fields for Step {step_number} from '{filename}', "
-            "and neither GEMINI_API_KEY nor GROQ_API_KEY is configured for LLM extraction fallback."
+            "and NVIDIA_API_KEY is not configured for LLM extraction fallback."
         )
 
     from app.services.llm_client import invoke_structured_with_fallback
