@@ -745,10 +745,22 @@ def create_client(
 @router.post("/import-json", response_model=JsonProfileImportResponse, status_code=status.HTTP_201_CREATED)
 def import_json_profile(
     payload: JsonProfileImportRequest,
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> JsonProfileImportResponse:
-    """Ingest a complete normalized Indian Commercial P&C profile (flat or 4-step nested JSON)."""
+    """Admin-only ingestion of a normalized Indian Commercial P&C profile (flat or 4-step nested JSON)."""
+    target_uw_id = admin.id
+    if payload.underwriter_id:
+        assignee = db.query(User).filter(User.id == payload.underwriter_id).first()
+        if not assignee:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assigned underwriter not found.")
+        if getattr(assignee, "is_terminated", False):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot assign a client to a terminated underwriter.",
+            )
+        target_uw_id = assignee.id
+
     try:
         display_name, normalized_steps = normalize_json_profile(payload)
     except Exception as exc:
@@ -756,8 +768,8 @@ def import_json_profile(
 
     client = Client(
         file_id=_generate_unique_file_id(db),
-        underwriter_id=current_user.id,
-        created_by_admin_id=current_user.id if current_user.role == "ADMIN" else None,
+        underwriter_id=target_uw_id,
+        created_by_admin_id=admin.id,
         display_name=display_name,
         slug=None,
     )

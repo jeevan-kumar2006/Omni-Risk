@@ -35,7 +35,6 @@ import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
 import { BindingConditionsPage } from '../components/BindingConditionsPage';
 import { CriticalBreachesPage } from '../components/CriticalBreachesPage';
 import { GuidelinesPage } from '../components/GuidelinesPage';
-import { JsonImportModal } from '../components/JsonImportModal';
 import { LiveJsonInspector } from '../components/LiveJsonInspector';
 import { OnboardingWizard } from '../components/OnboardingWizard';
 import { PolicyEvidencePanel } from '../components/PolicyEvidencePanel';
@@ -116,7 +115,6 @@ export function UnderwriterWorkbench() {
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [loadingClients, setLoadingClients] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [showJsonImport, setShowJsonImport] = useState(false);
 
   // Shell UI states
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -999,7 +997,6 @@ export function UnderwriterWorkbench() {
                   tierFilter={tierFilter}
                   onTierFilterChange={setTierFilter}
                   onRunAssessment={() => void handleRunAssessment()}
-                  onOpenImportJson={() => setShowJsonImport(true)}
                   onOpenSubmitModal={() => setShowSubmitModal(true)}
                   onOpenTab={(nextTab) => setActiveTab(nextTab)}
                   onToggleEvidence={() => setShowEvidenceSplit((s) => !s)}
@@ -1368,23 +1365,6 @@ export function UnderwriterWorkbench() {
             </div>
           </div>
         </div>
-      )}
-
-      {showJsonImport && (
-        <JsonImportModal
-          onClose={() => setShowJsonImport(false)}
-          onImported={async (res) => {
-            await refreshClients(res.client.id);
-            setClientDetail(res.client);
-            setNavSection('triage');
-            if (res.assessment) {
-              setBrief(res.assessment);
-              setActiveTab('scorecard');
-            } else {
-              setActiveTab('onboarding');
-            }
-          }}
-        />
       )}
 
       {showSubmitModal && clientDetail && (

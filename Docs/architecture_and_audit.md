@@ -17,7 +17,7 @@
 
 | Requirement (Synopsis + Domain Guide) | Implementation Location | Verification Tests | Status |
 |---|---|---|---|
-| Structured JSON Profile Ingestion (Zero Manual Intervention) | `POST /api/clients/import-json` (`clients.py`, `pdf_parser.py`, `schemas/steps.py`) | `test_ingestion.py` | **IMPLEMENTED & VERIFIED** |
+| Structured JSON Profile Ingestion (Admin Governance) | `POST /api/clients/import-json` (Admin-only, `clients.py`, `pdf_parser.py`, `schemas/steps.py`) | `test_ingestion.py`, `test_p0_p1_hardening.py` | **IMPLEMENTED & VERIFIED** |
 | 4-Step PDF Onboarding, Hardening & Explicit `SKIP` | `clients.py`, `pdf_parser.py` (`extract_pdf_with_metadata`) | `test_ingestion.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
 | 4 Core Pillars (Roof Age `CL-4.1`/`4.2`, Fire Safety `CL-3.1`–`3.3`, Flood/Seismic `CL-5.1`/`5.2`, Loss `CL-6.1`/`6.2`) | `backend/app/services/underwriting/` (`8` modules) | `test_underwriting.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
 | `>85%` Decision Accuracy Across Diverse Scenarios (Synopsis KPI) | `backend/app/services/underwriting/`, `data/eval/holdout_cases.json` | `run_evaluation.py` (`100.0%` Dev, `100.0%` Holdout) | **IMPLEMENTED & VERIFIED** |
@@ -25,9 +25,10 @@
 | Zero-Code Policy Updates (Vector KB + Versioned Parameters) | `rule_registry.py`, `admin.py`, `PolicyVersion` ORM | `test_underwriting.py`, `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
 | Modular Vector DB & Hybrid BM25 + Dense Dual-Namespace RAG | `vector_store.py`, `query_builder.py` | `test_rag.py`, `run_evaluation.py` | **IMPLEMENTED & VERIFIED** |
 | Pydantic Zero Schema Drift & Hallucination Guardrails | `llm_client.py`, `risk_engine.py`, `risk_brief.py` | `test_llm_guardrails.py`, `test_adversarial.py` | **IMPLEMENTED & VERIFIED** |
-| Persistent Assessments, Conditions, & What-If | `models.py`, `alembic/`, `clients.py` | `test_api_db.py` | **IMPLEMENTED & VERIFIED** |
-| Production Security Controls & Tenant Isolation | `config.py`, `auth.py`, `security.py` | `test_security.py`, `test_backend.py` | **IMPLEMENTED & VERIFIED** |
-| Streamlined Web UI & RESTful API (`/docs`) | `frontend/src/`, `backend/app/main.py` | `npx tsc --noEmit`, `npm run build` | **IMPLEMENTED & VERIFIED** |
+| Persistent Assessments, Conditions, & What-If | `models.py`, `alembic/` (`0001`–`0006`), `clients.py` | `test_api_db.py`, `test_p0_p1_hardening.py` | **IMPLEMENTED & VERIFIED** |
+| Production Security Controls & Tenant Isolation | `config.py`, `auth.py`, `security.py`, `admin.py`, `support.py` | `test_security.py`, `test_backend.py`, `test_admin_governance.py`, `test_p0_p1_hardening.py` | **IMPLEMENTED & VERIFIED** |
+| Public Lead Capture & Admin Governance Workflow | `leads.py`, `AdminNewClientsPage.tsx`, `WalletIncentivesPage.tsx`, `ReworkQueuePage.tsx` | `test_leads.py`, `test_submissions_export_avatar.py`, `test_support.py` | **IMPLEMENTED & VERIFIED** |
+| Streamlined Web UI & RESTful API (`/docs`) | `frontend/src/`, `backend/app/main.py` | `npx tsc --noEmit`, `npm run build` (`50` pytest pass) | **IMPLEMENTED & VERIFIED** |
 
 ---
 
@@ -88,14 +89,18 @@ Layer 6: Versioned `AssessmentAudit` + Persistent `BindingCondition` + React Und
 
 ## 4. REST API Summary
 
-- **Auth**: `POST /api/auth/login` (sliding-window rate limited), `GET /api/auth/me`
-- **Clients & Onboarding**: `GET /api/clients` (paginated + `X-Total-Count`), `POST /api/clients`, `POST /api/clients/import-json`, `GET/DELETE /api/clients/{id}`, `POST /steps/{n}/upload`, `POST /steps/{n}/review`, `POST /steps/{n}/skip`, `PATCH /steps/{n}`
+- **Auth**: `POST /api/auth/login` (sliding-window rate limited), `GET /api/auth/me`, `PATCH /api/auth/me/avatar`
+- **Public Leads & Admin Queue**: `POST /api/leads` (public, rate limited), `GET /api/admin/leads`, `PATCH /api/admin/leads/{id}`, `POST /api/admin/leads/{id}/convert`
+- **Clients & Onboarding**: `GET /api/clients` (`?q=` 15-digit File ID search + `X-Total-Count`), Admin-only `POST/PATCH/DELETE /api/clients` & `POST /api/clients/import-json`, `GET /api/clients/{id}`, `POST /steps/{n}/upload`, `POST /steps/{n}/review`, `POST /steps/{n}/skip`, `PATCH /steps/{n}`
 - **Assessment, History, What-If & Conditions**:
-  - `POST /api/clients/{id}/assess`
+  - `POST /api/clients/{id}/assess` (auto-clears stale `OPEN` conditions while preserving `EVIDENCE_SUBMITTED`/`VERIFIED`/`WAIVED`)
   - `POST /api/clients/{id}/what-if` (non-destructive simulation)
   - `GET /api/clients/{id}/assessments` & `GET /api/clients/{id}/assessments/compare?baseline_id=...&candidate_id=...`
   - `GET /api/clients/{id}/conditions` & `PATCH /api/clients/{id}/conditions/{cond_id}` (`OPEN -> EVIDENCE_SUBMITTED -> VERIFIED / WAIVED`)
-- **Admin Governance**: `GET/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload`, `GET/POST /api/admin/users`, `GET /api/admin/policy-versions`, `POST /api/admin/policy-versions/reset`, `POST /api/admin/reconcile-vectors`
+  - `GET /api/clients/{id}/export-pdf` (ReportLab report with non-signature disclaimer)
+- **Submissions, Rework & Flat `₹1,000` Wallet**: `POST /api/clients/{id}/submit` (+`₹1,000` credit), `GET /api/clients/submissions/me`, `GET /api/clients/rework`, `GET /api/clients/wallet/me`, `GET /api/clients/analytics/summary`
+- **Support Escalations**: `GET/POST /api/support/tickets` (Underwriter-only create, 3-active-ticket cap enforced on create & reopen), `POST /api/support/tickets/{id}/reply`, `PATCH /api/support/tickets/{id}` (Admin Force Close blocks non-Admin reopen `403`)
+- **Admin Governance**: `GET/POST/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload` (`.docx`/`.pdf` only, 10 MB / `413` enforced), `GET/POST/PATCH/DELETE /api/admin/users`, `GET /api/admin/users/{id}/activity`, `GET /api/admin/wallets`, `POST /api/admin/wallets/{id}/deduct`, `GET/PATCH /api/admin/submissions/{id}`, `GET /api/admin/profile/stats`
 - **Observability**: `GET /health`, `GET /health/live`, `GET /health/ready` (`X-Request-ID` on all responses)
 
 ---

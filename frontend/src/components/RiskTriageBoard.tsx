@@ -43,7 +43,6 @@ interface RiskTriageBoardProps {
   tierFilter: 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline';
   onTierFilterChange: (tier: 'ALL' | 'Low' | 'Moderate' | 'High' | 'Decline') => void;
   onRunAssessment: () => void;
-  onOpenImportJson: () => void;
   onOpenSubmitModal: () => void;
   onOpenTab: (tab: 'scorecard' | 'onboarding' | 'inspector' | 'history') => void;
   onToggleEvidence: () => void;
@@ -72,7 +71,6 @@ export function RiskTriageBoard({
   tierFilter,
   onTierFilterChange,
   onRunAssessment,
-  onOpenImportJson,
   onOpenSubmitModal,
   onOpenTab,
   onToggleEvidence,
@@ -270,15 +268,6 @@ export function RiskTriageBoard({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={onOpenImportJson}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#1E1E25] border border-[#2A2A32] text-xs text-[#D4D4D8] transition"
-          >
-            <FileJson className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            Import JSON
-          </button>
-
           <button
             type="button"
             onClick={onToggleEvidence}

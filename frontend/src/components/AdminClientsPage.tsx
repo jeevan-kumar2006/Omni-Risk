@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Building2,
   Edit3,
+  FileJson,
   Plus,
   Search,
   Trash2,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { ClientSummary, User } from '../types/omniRisk';
+import { JsonImportModal } from './JsonImportModal';
 
 interface AdminClientsPageProps {
   clients: ClientSummary[];
@@ -28,6 +30,7 @@ export const AdminClientsPage: React.FC<AdminClientsPageProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showJsonImport, setShowJsonImport] = useState(false);
   const [newName, setNewName] = useState('');
   const [newUnderwriterId, setNewUnderwriterId] = useState('');
   const [creating, setCreating] = useState(false);
@@ -127,20 +130,30 @@ export const AdminClientsPage: React.FC<AdminClientsPageProps> = ({
             Only Admins can create, edit, delete, and assign Indian client workspaces. Every assignment generates a unique 15-digit File ID.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (!newUnderwriterId && underwriters.length > 0) {
-              const firstUw = underwriters.find((u) => u.role === 'UNDERWRITER') || underwriters[0];
-              setNewUnderwriterId(firstUw.id);
-            }
-            setShowCreateModal(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#E84C3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d64133] transition"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New Client & Assign
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowJsonImport(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#2A2A32] bg-[#16161B] hover:bg-[#1E1E25] px-4 py-2 text-xs font-semibold text-[#F4F4F6] transition"
+          >
+            <FileJson className="h-3.5 w-3.5 text-[#E84C3D]" />
+            Import JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!newUnderwriterId && underwriters.length > 0) {
+                const firstUw = underwriters.find((u) => u.role === 'UNDERWRITER') || underwriters[0];
+                setNewUnderwriterId(firstUw.id);
+              }
+              setShowCreateModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#E84C3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d64133] transition"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Client & Assign
+          </button>
+        </div>
       </div>
 
       {/* Instant 15-Digit File ID Search Bar */}
@@ -395,6 +408,18 @@ export const AdminClientsPage: React.FC<AdminClientsPageProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {showJsonImport && (
+        <JsonImportModal
+          users={underwriters}
+          onClose={() => setShowJsonImport(false)}
+          onImported={async (res) => {
+            setShowJsonImport(false);
+            await onRefresh();
+            onSuccess(`Imported JSON client "${res.client.display_name}" with 15-digit File ID ${res.client.file_id}.`);
+          }}
+        />
       )}
     </div>
   );

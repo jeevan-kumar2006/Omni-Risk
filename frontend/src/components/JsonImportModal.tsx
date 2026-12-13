@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { FileJson, UploadCloud, X } from 'lucide-react';
 import { apiClient } from '../api/client';
-import type { JsonProfileImportResponse } from '../types/omniRisk';
+import type { JsonProfileImportResponse, User } from '../types/omniRisk';
 
 interface JsonImportModalProps {
+  users?: User[];
   onClose: () => void;
   onImported: (res: JsonProfileImportResponse) => Promise<void>;
 }
@@ -32,8 +33,12 @@ const SAMPLE_PROFILE_TEMPLATE = {
   run_assessment: false,
 };
 
-export function JsonImportModal({ onClose, onImported }: JsonImportModalProps) {
+export function JsonImportModal({ users = [], onClose, onImported }: JsonImportModalProps) {
   const [jsonText, setJsonText] = useState(JSON.stringify(SAMPLE_PROFILE_TEMPLATE, null, 2));
+  const [underwriterId, setUnderwriterId] = useState(() => {
+    const firstUw = users.find((u) => u.role === 'UNDERWRITER' && !u.is_terminated) || users[0];
+    return firstUw?.id || '';
+  });
   const [runAssessment, setRunAssessment] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -50,6 +55,9 @@ export function JsonImportModal({ onClose, onImported }: JsonImportModalProps) {
     }
 
     parsed.run_assessment = runAssessment;
+    if (underwriterId) {
+      parsed.underwriter_id = underwriterId;
+    }
     setSubmitting(true);
     try {
       const res = await apiClient.importJsonProfile(parsed);
@@ -96,6 +104,27 @@ export function JsonImportModal({ onClose, onImported }: JsonImportModalProps) {
           onChange={(e) => setJsonText(e.target.value)}
           className="w-full font-mono text-xs bg-[#0B0B0D] text-[#22C55E] p-4 rounded-xl border border-[#232329] focus:border-[#E84C3D] focus:ring-1 focus:ring-[#E84C3D] outline-none"
         />
+
+        {users.length > 0 && (
+          <div>
+            <label className="block text-[11px] font-mono uppercase tracking-wider text-[#A1A1AA] mb-1.5">
+              Assign Imported Client to Underwriter
+            </label>
+            <select
+              value={underwriterId}
+              onChange={(e) => setUnderwriterId(e.target.value)}
+              className="w-full rounded-lg border border-[#2A2A32] bg-[#0B0B0D] px-3 py-2 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
+            >
+              {users
+                .filter((u) => !u.is_terminated)
+                .map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name} ({u.designation}) — {u.email}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
 
         <label className="flex items-center gap-2 text-xs text-[#A1A1AA] cursor-pointer">
           <input

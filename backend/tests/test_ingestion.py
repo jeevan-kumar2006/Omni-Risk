@@ -208,33 +208,45 @@ def test_llm_fallback_marks_unverified_and_needs_review(monkeypatch):
 
 def test_json_import_duplicate_upload_review_and_patch_anti_spoof(isolated_client, tmp_path: Path):
     settings = get_settings()
+    a_res = isolated_client.post(
+        "/api/auth/login",
+        json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
+    )
+    admin_headers = {"Authorization": f"Bearer {a_res.json()['access_token']}"}
     u_res = isolated_client.post(
         "/api/auth/login",
         json={"email": settings.UNDERWRITER_EMAIL, "password": settings.UNDERWRITER_PASSWORD},
     )
+    uw_id = u_res.json()["user"]["id"]
     headers = {"Authorization": f"Bearer {u_res.json()['access_token']}"}
 
-    # 1. Flat JSON import
+    flat_payload = {
+        "business_name": "Kaveri Granites Export Pvt Ltd",
+        "gstin": "29AABCK2222N1Z9",
+        "pincode": "560045",
+        "occupancy_type": "Stone Polishing Unit",
+        "reinstatement_value_inr": 80_000_000,
+        "sum_insured_inr": 75_000_000,
+        "roof_age_years": 14,
+        "roof_construction": "Metal Sheet",
+        "floor_area_sqft": 12000,
+        "bis_seismic_zone": "Zone II",
+        "flood_zone": "Low (>5km)",
+        "fire_noc_valid": False,
+        "sprinkler_installed": False,
+        "prior_claims_count_3yr": 0,
+        "total_loss_inr": 0,
+    }
+
+    # 0. Underwriter cannot bypass Admin-only client creation via import-json (403)
+    uw_blocked = isolated_client.post("/api/clients/import-json", headers=headers, json=flat_payload)
+    assert uw_blocked.status_code == 403
+
+    # 1. Admin Flat JSON import assigned to Underwriter
     imp = isolated_client.post(
         "/api/clients/import-json",
-        headers=headers,
-        json={
-            "business_name": "Kaveri Granites Export Pvt Ltd",
-            "gstin": "29AABCK2222N1Z9",
-            "pincode": "560045",
-            "occupancy_type": "Stone Polishing Unit",
-            "reinstatement_value_inr": 80_000_000,
-            "sum_insured_inr": 75_000_000,
-            "roof_age_years": 14,
-            "roof_construction": "Metal Sheet",
-            "floor_area_sqft": 12000,
-            "bis_seismic_zone": "Zone II",
-            "flood_zone": "Low (>5km)",
-            "fire_noc_valid": False,
-            "sprinkler_installed": False,
-            "prior_claims_count_3yr": 0,
-            "total_loss_inr": 0,
-        },
+        headers=admin_headers,
+        json={**flat_payload, "underwriter_id": uw_id},
     )
     assert imp.status_code == 201
     c_detail = imp.json()["client"]

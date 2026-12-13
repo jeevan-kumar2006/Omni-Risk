@@ -12,7 +12,7 @@ RUN pip install --upgrade pip && pip install -r backend/requirements.txt
 COPY backend ./backend
 COPY data ./data
 
-RUN mkdir -p /app/chroma_data /app/data/uploads
+RUN mkdir -p /app/db /app/chroma_data /app/data/uploads
 
 EXPOSE 8000
 

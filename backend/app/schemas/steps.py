@@ -188,6 +188,7 @@ class JsonProfileImportRequest(BaseModel):
     prior_claims_count_3yr: Optional[int] = None
     total_loss_inr: Optional[float] = None
     peril_categories: Optional[list[str]] = None
+    underwriter_id: Optional[str] = None
     run_assessment: bool = False
 
 

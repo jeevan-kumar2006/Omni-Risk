@@ -380,6 +380,14 @@ def run_client_risk_assessment(
         .all()
     )
     existing_by_text = {c.condition_text: c for c in existing_conditions}
+    current_texts = set(brief.conditional_binding_requirements)
+
+    # Clear obsolete OPEN conditions no longer triggered by the latest re-assessment
+    # while strictly preserving EVIDENCE_SUBMITTED, VERIFIED, and WAIVED audit records.
+    for existing_row in existing_conditions:
+        if existing_row.status == "OPEN" and existing_row.condition_text not in current_texts:
+            db.delete(existing_row)
+
     for cond_text in brief.conditional_binding_requirements:
         match = re.search(r"(CL-\d+\.\d+)", cond_text)
         clause_ref = match.group(1) if match else None

@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password, require_admin
+from app.config import get_settings
 from app.database import get_db
 from app.models import (
     AssessmentAudit,
@@ -189,7 +190,21 @@ async def upload_guideline_manual(
             detail="Only .docx and .pdf underwriting manuals are supported.",
         )
 
-    content_bytes = await file.read()
+    max_bytes = get_settings().MAX_UPLOAD_SIZE_BYTES
+    chunks: list[bytes] = []
+    total_bytes = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Uploaded manual exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+            )
+        chunks.append(chunk)
+    content_bytes = b"".join(chunks)
     if not content_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded manual file is empty.")
 

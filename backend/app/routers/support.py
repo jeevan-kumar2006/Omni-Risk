@@ -166,6 +166,22 @@ def get_ticket(
     return _serialize_ticket(ticket, include_messages=True)
 
 
+def _enforce_underwriter_active_cap(user_id: str, db: Session) -> None:
+    active_count = (
+        db.query(SupportTicket)
+        .filter(
+            SupportTicket.created_by_user_id == user_id,
+            SupportTicket.status != "CLOSED",
+        )
+        .count()
+    )
+    if active_count >= 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active ticket limit reached (3/3). Please close an existing ticket individually before opening or reopening another.",
+        )
+
+
 @router.post("/tickets/{ticket_id}/reply", response_model=SupportTicketOut)
 def reply_to_ticket(
     ticket_id: str,
@@ -174,6 +190,14 @@ def reply_to_ticket(
     db: Session = Depends(get_db),
 ) -> SupportTicketOut:
     ticket = _get_accessible_ticket(ticket_id, current_user, db)
+    if current_user.role != "ADMIN" and ticket.status == "CLOSED":
+        if getattr(ticket, "closed_by_admin", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This ticket was force-closed by an administrator and cannot be reopened.",
+            )
+        _enforce_underwriter_active_cap(current_user.id, db)
+
     now = datetime.now(timezone.utc)
     msg = SupportTicketMessage(
         ticket_id=ticket.id,
@@ -210,6 +234,14 @@ def update_ticket_status(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can set WAITING_ON_USER status.",
         )
+    if current_user.role != "ADMIN" and ticket.status == "CLOSED" and payload.status != "CLOSED":
+        if getattr(ticket, "closed_by_admin", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This ticket was force-closed by an administrator and cannot be reopened.",
+            )
+        _enforce_underwriter_active_cap(current_user.id, db)
+
     if current_user.role == "ADMIN" and payload.status == "CLOSED":
         ticket.closed_by_admin = True
     elif payload.status != "CLOSED":
