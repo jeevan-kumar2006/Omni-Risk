@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     NVIDIA_ENABLE_THINKING: bool = False
     NVIDIA_MAX_TOKENS: int = 4096
     LLM_TIMEOUT_SECONDS: int = 30
+    ASSESSMENT_SLA_BUDGET_SECONDS: float = 18.0
     PROMPT_VERSION: str = "v2.0.0"
 
     # LangSmith Observability (Retrieval & Generation Tracing)
@@ -39,6 +40,9 @@ class Settings(BaseSettings):
     ENABLE_DEMO_SEED: bool = True
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = 10
     AUTH_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    AUTH_RATE_LIMIT_MAX_BUCKETS: int = 5000
+    TRUST_PROXY_HEADERS: bool = False
+    TRUSTED_PROXY_IPS: str = "127.0.0.1,::1"
 
     # JWT Auth Configuration
     JWT_SECRET_KEY: str = "dev-omni-risk-secret-change-in-production-32bytes"
@@ -82,6 +86,10 @@ class Settings(BaseSettings):
     def allowed_origins_list(self) -> list[str]:
         origins = [o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
         return origins or ["http://localhost:5173"]
+
+    @property
+    def trusted_proxy_ips_set(self) -> set[str]:
+        return {ip.strip() for ip in self.TRUSTED_PROXY_IPS.split(",") if ip.strip()}
 
     @property
     def has_gemini_api_key(self) -> bool:

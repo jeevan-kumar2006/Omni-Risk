@@ -9,7 +9,7 @@ from typing import Any, Literal, Optional
 import xml.etree.ElementTree as ET
 import zipfile
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ from app.models import (
     WalletLedger,
 )
 from app.schemas.auth import UserCreate, UserResponse, UserUpdateRequest
-from app.schemas.steps import PolicyVersionOut, VectorReconcileResponse
+from app.schemas.steps import PolicyReconcileResponse, PolicyRollbackRequest, PolicyVersionOut, VectorReconcileResponse
 from app.schemas.submissions import (
     AdminDailyActivityPoint,
     AdminProfileStatsOut,
@@ -42,7 +42,20 @@ from app.schemas.submissions import (
     WalletTransactionOut,
 )
 from app.services.pdf_parser import extract_pdf_text
-from app.services.underwriting.rule_registry import get_active_policy_config, reset_policy_config, update_policy_parameters
+from app.services.policy_lifecycle import (
+    create_policy_clause,
+    delete_policy_clause,
+    reconcile_policy_store,
+    reset_policy_to_defaults,
+    rollback_policy_version,
+    upload_policy_manual,
+    upsert_policy_clause,
+)
+from app.services.underwriting.rule_registry import (
+    CLAUSE_PARAM_MAP,
+    PolicyParameters,
+    get_active_policy_config,
+)
 from app.services.vector_store import get_vector_store, parse_manual_markdown, parse_manual_pdf
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Guideline & User Management"])
@@ -57,6 +70,23 @@ class GuidelineClauseOut(BaseModel):
     effective_date: str
     source_document: str
     document: str
+
+
+class PolicyParamDescriptorOut(BaseModel):
+    key: str
+    type: Literal["int", "float"]
+    current_value: int | float
+    default_value: int | float
+    gt: float | None = None
+    ge: float | None = None
+    lt: float | None = None
+    le: float | None = None
+
+
+class PolicyParamSchemaOut(BaseModel):
+    policy_version: str
+    effective_date: str
+    clauses: dict[str, list[PolicyParamDescriptorOut]]
 
 
 class GuidelineClauseUpdate(BaseModel):
@@ -123,49 +153,89 @@ def _extract_docx_text(content_bytes: bytes) -> str:
 
 
 @router.get("/guidelines", response_model=list[GuidelineClauseOut])
-def list_guidelines(_admin: User = Depends(require_admin)) -> list[GuidelineClauseOut]:
+def list_guidelines(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[GuidelineClauseOut]:
+    active_pv = get_active_policy_config(db=db).policy_version
     vs = get_vector_store()
-    return [GuidelineClauseOut(**item) for item in vs.list_guidelines()]
+    return [GuidelineClauseOut(**item) for item in vs.list_guidelines(policy_version=active_pv)]
+
+
+@router.get("/guidelines/param-schema", response_model=PolicyParamSchemaOut)
+def get_guideline_param_schema(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> PolicyParamSchemaOut:
+    """Return authoritative clause -> PolicyParameters schema, types, bounds & live active values."""
+    active_state = get_active_policy_config(db=db)
+    active_params = active_state.parameters.model_dump()
+    fields = PolicyParameters.model_fields
+    clauses_schema: dict[str, list[PolicyParamDescriptorOut]] = {}
+    for cid, keys in CLAUSE_PARAM_MAP.items():
+        descriptors: list[PolicyParamDescriptorOut] = []
+        for key in keys:
+            finfo = fields[key]
+            ftype: Literal["int", "float"] = "int" if finfo.annotation is int else "float"
+            gt = ge = lt = le = None
+            for meta_item in finfo.metadata:
+                if hasattr(meta_item, "gt") and meta_item.gt is not None:
+                    gt = float(meta_item.gt)
+                if hasattr(meta_item, "ge") and meta_item.ge is not None:
+                    ge = float(meta_item.ge)
+                if hasattr(meta_item, "lt") and meta_item.lt is not None:
+                    lt = float(meta_item.lt)
+                if hasattr(meta_item, "le") and meta_item.le is not None:
+                    le = float(meta_item.le)
+            descriptors.append(
+                PolicyParamDescriptorOut(
+                    key=key,
+                    type=ftype,
+                    current_value=active_params[key],
+                    default_value=finfo.default,
+                    gt=gt,
+                    ge=ge,
+                    lt=lt,
+                    le=le,
+                )
+            )
+        clauses_schema[cid] = descriptors
+    return PolicyParamSchemaOut(
+        policy_version=active_state.policy_version,
+        effective_date=active_state.effective_date,
+        clauses=clauses_schema,
+    )
 
 
 @router.post("/guidelines", response_model=GuidelineClauseOut, status_code=status.HTTP_201_CREATED)
 def create_guideline_clause(
     payload: GuidelineClauseCreate,
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> GuidelineClauseOut:
-    """Create a brand-new underwriting clause in ChromaDB `global_indian_pc_rules`."""
+    """Create a brand-new underwriting clause via SQLite-staged + ChromaDB versioned activation."""
     cid = payload.clause_id.strip().upper()
-    existing = get_vector_store().list_guidelines()
-    if any(c.get("clause_id", "").upper() == cid for c in existing):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Clause '{cid}' already exists. Use edit to update it.",
-        )
-    if payload.parameters is not None:
-        try:
-            update_policy_parameters(
-                clause_id=cid,
-                parameters=payload.parameters,
-                effective_date=payload.effective_date,
-                persist_file=False,
-                db=db,
-                updated_by=_admin.email,
-                change_note=f"Admin created clause {cid} ({payload.title})",
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-
+    clause_dict = {
+        "clause_id": cid,
+        "title": payload.title,
+        "category": payload.category,
+        "irdai_product_tier": payload.irdai_product_tier,
+        "effective_date": payload.effective_date,
+        "source_document": payload.source_document,
+        "document": payload.document,
+    }
     try:
-        clause = get_vector_store().upsert_single_clause(
-            clause_id=cid,
-            title=payload.title,
-            category=payload.category,
-            irdai_product_tier=payload.irdai_product_tier,
-            effective_date=payload.effective_date,
-            document=payload.document,
-            source_document=payload.source_document,
+        clause, _pv = create_policy_clause(
+            db=db,
+            vs=get_vector_store(),
+            clause=clause_dict,
+            parameters=payload.parameters,
+            updated_by=_admin.email,
+            idempotency_key=x_idempotency_key,
         )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -180,7 +250,9 @@ async def upload_guideline_manual(
     default_category: str = Form(default="IRDAI Product & Valuation"),
     default_tier: str = Form(default="ALL"),
     effective_date: str = Form(default="2025-04-01"),
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
 ) -> GuidelineUploadResponse:
     filename = file.filename or "uploaded_manual.pdf"
     low_name = filename.lower()
@@ -234,13 +306,24 @@ async def upload_guideline_manual(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     try:
-        count = get_vector_store().ingest_clauses(clauses, reset=reset_existing)
+        upload_policy_manual(
+            db=db,
+            vs=get_vector_store(),
+            clauses=clauses,
+            source_document=filename,
+            reset_existing=reset_existing,
+            effective_date=effective_date,
+            updated_by=_admin.email,
+            idempotency_key=x_idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
     return GuidelineUploadResponse(
         source_document=filename,
-        clauses_ingested=count,
+        clauses_ingested=len(clauses),
         clause_ids=[c["clause_id"] for c in clauses],
     )
 
@@ -249,33 +332,28 @@ async def upload_guideline_manual(
 def upsert_guideline_clause(
     clause_id: str,
     payload: GuidelineClauseUpdate,
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> GuidelineClauseOut:
-    """Live-edit a single Indian P&C rule clause in ChromaDB and persist validated policy parameters."""
-    if payload.parameters is not None:
-        try:
-            update_policy_parameters(
-                clause_id=clause_id,
-                parameters=payload.parameters,
-                effective_date=payload.effective_date,
-                persist_file=False,
-                db=db,
-                updated_by=_admin.email,
-                change_note=f"Admin update on {clause_id.strip().upper()} ({payload.title})",
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-
+    """Live-edit a single Indian P&C rule clause via staged SQLite + ChromaDB version activation."""
+    clause_dict = {
+        "clause_id": clause_id.strip().upper(),
+        "title": payload.title,
+        "category": payload.category,
+        "irdai_product_tier": payload.irdai_product_tier,
+        "effective_date": payload.effective_date,
+        "source_document": payload.source_document,
+        "document": payload.document,
+    }
     try:
-        clause = get_vector_store().upsert_single_clause(
-            clause_id=clause_id,
-            title=payload.title,
-            category=payload.category,
-            irdai_product_tier=payload.irdai_product_tier,
-            effective_date=payload.effective_date,
-            document=payload.document,
-            source_document=payload.source_document,
+        clause, _pv = upsert_policy_clause(
+            db=db,
+            vs=get_vector_store(),
+            clause=clause_dict,
+            parameters=payload.parameters,
+            updated_by=_admin.email,
+            idempotency_key=x_idempotency_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
@@ -287,14 +365,22 @@ def upsert_guideline_clause(
 @router.delete("/guidelines/{clause_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_guideline_clause(
     clause_id: str,
+    x_idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
 ) -> None:
-    deleted = get_vector_store().delete_clause(clause_id)
-    if deleted == 0:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Clause '{clause_id}' not found in global_indian_pc_rules.",
+    try:
+        delete_policy_clause(
+            db=db,
+            vs=get_vector_store(),
+            clause_id=clause_id,
+            updated_by=_admin.email,
+            idempotency_key=x_idempotency_key,
         )
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
 @router.get("/users", response_model=list[UserResponse])
@@ -443,29 +529,35 @@ def delete_user(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> None:
-    """Safely delete an underwriter account, reassigning clients & preserving audit history."""
+    """Safely delete or archive an underwriter account, reassigning clients & preserving immutable audit history."""
     if user_id == admin.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete your own Admin account.")
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
-    # Safely reassign owned clients, assessments, and submissions to Admin so FKs never break
+    # Always reassign active owned clients to Admin so operational workspaces remain accessible
     db.query(Client).filter(Client.underwriter_id == user.id).update(
         {"underwriter_id": admin.id},
         synchronize_session=False,
     )
-    db.query(AssessmentAudit).filter(AssessmentAudit.underwriter_id == user.id).update(
-        {"underwriter_id": admin.id},
-        synchronize_session=False,
-    )
-    db.query(UnderwriterSubmission).filter(UnderwriterSubmission.underwriter_id == user.id).update(
-        {"underwriter_id": admin.id},
-        synchronize_session=False,
-    )
+
+    has_audits = db.query(AssessmentAudit.id).filter(AssessmentAudit.underwriter_id == user.id).first() is not None
+    has_subs = db.query(UnderwriterSubmission.id).filter(UnderwriterSubmission.underwriter_id == user.id).first() is not None
+    has_ledger = db.query(WalletLedger.id).filter(WalletLedger.user_id == user.id).first() is not None
+
+    if has_audits or has_subs or has_ledger:
+        # Preserve historical AssessmentAudit, UnderwriterSubmission & WalletLedger attribution intact:
+        # tombstone/revoke access instead of rewriting historical actor IDs to Admin.
+        user.is_terminated = True
+        if not user.termination_reason:
+            user.termination_reason = "Account deleted by administrator (preserved for audit attribution)"
+        db.commit()
+        return
+
+    # User has zero historical audit/submission/ledger records: safe to clean up & remove row
     db.query(SupportTicketMessage).filter(SupportTicketMessage.sender_id == user.id).delete(synchronize_session=False)
     db.query(SupportTicket).filter(SupportTicket.created_by_user_id == user.id).delete(synchronize_session=False)
-    db.query(WalletLedger).filter(WalletLedger.user_id == user.id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
 
@@ -771,26 +863,31 @@ def get_admin_profile_stats(
     )
 
 
+def _serialize_policy_version(r: PolicyVersion) -> PolicyVersionOut:
+    return PolicyVersionOut(
+        id=r.id,
+        version_tag=r.version_tag,
+        effective_date=r.effective_date,
+        parameters_json=r.parameters_json,
+        status=getattr(r, "status", "ACTIVE") or ("ACTIVE" if r.is_active else "SUPERSEDED"),
+        vector_status=getattr(r, "vector_status", "INDEXED") or "INDEXED",
+        previous_version_tag=getattr(r, "previous_version_tag", None),
+        error_detail=getattr(r, "error_detail", None),
+        change_note=r.change_note,
+        updated_by=r.updated_by,
+        is_active=r.is_active,
+        created_at=r.created_at,
+    )
+
+
 @router.get("/policy-versions", response_model=list[PolicyVersionOut])
 def list_policy_versions(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[PolicyVersionOut]:
-    """List immutable version history of authoritative underwriting policy parameters."""
+    """List immutable version history of authoritative underwriting policy versions."""
     rows = db.query(PolicyVersion).order_by(PolicyVersion.created_at.desc()).all()
-    return [
-        PolicyVersionOut(
-            id=r.id,
-            version_tag=r.version_tag,
-            effective_date=r.effective_date,
-            parameters_json=r.parameters_json,
-            change_note=r.change_note,
-            updated_by=r.updated_by,
-            is_active=r.is_active,
-            created_at=r.created_at,
-        )
-        for r in rows
-    ]
+    return [_serialize_policy_version(r) for r in rows]
 
 
 @router.post("/policy-versions/reset", response_model=PolicyVersionOut)
@@ -798,21 +895,48 @@ def reset_policy_parameters_endpoint(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> PolicyVersionOut:
-    """Reset active policy parameters back to authoritative manual defaults."""
-    state = reset_policy_config(persist_file=False, db=db, updated_by=_admin.email)
-    row = db.query(PolicyVersion).filter(PolicyVersion.version_tag == state.policy_version).first()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to persist reset policy version.")
-    return PolicyVersionOut(
-        id=row.id,
-        version_tag=row.version_tag,
-        effective_date=row.effective_date,
-        parameters_json=row.parameters_json,
-        change_note=row.change_note,
-        updated_by=row.updated_by,
-        is_active=row.is_active,
-        created_at=row.created_at,
-    )
+    """Reset active policy parameters & rulebook clauses back to authoritative manual defaults."""
+    try:
+        row = reset_policy_to_defaults(db=db, vs=get_vector_store(), updated_by=_admin.email)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return _serialize_policy_version(row)
+
+
+@router.post("/policy-versions/rollback", response_model=PolicyVersionOut)
+def rollback_policy_version_endpoint(
+    payload: PolicyRollbackRequest | None = None,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> PolicyVersionOut:
+    """Roll back active policy to the previous active version (or an explicit historical version_tag)."""
+    try:
+        row = rollback_policy_version(
+            db=db,
+            vs=get_vector_store(),
+            target_version_tag=payload.target_version_tag if payload else None,
+            updated_by=_admin.email,
+            reason=payload.reason if payload else None,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return _serialize_policy_version(row)
+
+
+@router.post("/reconcile-policies", response_model=PolicyReconcileResponse)
+def reconcile_policies_endpoint(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> PolicyReconcileResponse:
+    """Reconcile SQLite authoritative PolicyVersion state against ChromaDB global_indian_pc_rules."""
+    try:
+        return reconcile_policy_store(db=db, vs=get_vector_store())
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
 @router.post("/reconcile-vectors", response_model=VectorReconcileResponse)

@@ -40,7 +40,7 @@ flowchart TB
     end
 
     subgraph STORE["Persistence & Migrations"]
-        DB[("SQLite (WAL + FKs + Alembic 0001..0006)<br/>users, clients (file_id), client_step_data,<br/>document_artifacts, policy_versions,<br/>assessment_audits, binding_conditions,<br/>underwriter_submissions, wallet_ledger,<br/>support_tickets, client_leads")]
+        DB[("SQLite (WAL + FKs + Alembic 0001..0008)<br/>users, clients (file_id), client_step_data,<br/>document_artifacts, policy_versions (staged),<br/>assessment_audits (immutable actor snapshot),<br/>binding_conditions, underwriter_submissions,<br/>wallet_ledger, support_tickets, client_leads")]
     end
 
     LP -->|POST /api/leads| AUTH
@@ -69,11 +69,11 @@ flowchart TB
 
 ## 6 Architectural Layers
 
-1. **Layer 1 — JWT Auth, Strict RBAC & Security Controls**: Role-based access (`ADMIN` vs `UNDERWRITER`), strict `(underwriter_id, client_id)` tenant isolation, immediate JWT revocation (`401`) on deleted/terminated accounts, **Admin-only client creation, JSON import, editing, deletion, and assignment** with unique **15-digit numeric `File ID`s**, sliding-window login/lead rate limiting (`429`), production fail-fast guards (`ENVIRONMENT=production`), and `X-Request-ID` tracing.
+1. **Layer 1 — JWT Auth, Strict RBAC & Security Controls**: Role-based access (`ADMIN` vs `UNDERWRITER`), strict `(underwriter_id, client_id)` tenant isolation, immediate JWT revocation (`401`) on deleted/terminated accounts, **Admin-only client creation, JSON import, editing, deletion, and assignment** with unique **15-digit numeric `File ID`s**, sliding-window login/lead rate limiting (`429`) keyed on `request.client.host` (with opt-in `TRUST_PROXY_HEADERS=true` for reverse proxies) + bounded bucket eviction + account enumeration protection, immutable historical actor attribution (`actor_email_snapshot`, `actor_name_snapshot`, `actor_role_snapshot`) on `assessment_audits`, production fail-fast guards (`ENVIRONMENT=production`), and `X-Request-ID` tracing.
 2. **Layer 2 — Hardened 4-Step PDF Onboarding & Admin JSON Import**: Supports Admin-only normalized JSON ingestion (`POST /api/clients/import-json`) and per-step Underwriter PDF upload (`pypdf` + `pdfplumber` + flagged LLM fallback) with 10 MB size cap (`413 Payload Too Large` on both step PDFs and Admin rulebook `.docx`/`.pdf` uploads), `%PDF-` magic-byte validation, SHA-256 checksums, encrypted/scanned PDF rejection (`OCR_REQUIRED`), human extraction approval, and explicit `SKIP` flags.
-3. **Layer 3 — Deterministic 5-State Underwriting Engine**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters. Clears obsolete `OPEN` binding conditions on re-assessment while preserving `EVIDENCE_SUBMITTED`, `VERIFIED`, and `WAIVED` audit records.
-4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Combines lexical BM25 and `models/gemini-embedding-001` dense vectors via Reciprocal Rank Fusion (`rrf_k = 10.0`), separating `global_indian_pc_rules` from tenant-isolated `client_documents` (`where={"client_id": client_id}`).
-5. **Layer 5 — Guarded LangChain LLM Orchestration (NVIDIA NIM)**: Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs **NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b` primary + `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback; configurable to any NVIDIA Nemotron model via `.env`)**, strips ungrounded clause citations, and locks risk tier/product/deductible/breaches to deterministic outputs.
+3. **Layer 3 — Deterministic 5-State Underwriting Engine & Staged Policy Lifecycle**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters. SQLite is the authoritative source of truth; Admin policy edits use a staged lifecycle (`STAGING` -> ChromaDB vector indexing -> `ACTIVE`, with explicit rollback `/api/admin/policy-versions/{id}/rollback`, divergence reconciliation `/api/admin/policy-versions/reconcile`, and an in-process write lock) so partial failures never silently activate split-brain state. Clears obsolete `OPEN` binding conditions on re-assessment while preserving `EVIDENCE_SUBMITTED`, `VERIFIED`, and `WAIVED` audit records.
+4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Uses explicit Gemini task types (`RETRIEVAL_DOCUMENT` on ingestion via `embed_texts`, `RETRIEVAL_QUERY` on search via `embed_queries`) with `models/gemini-embedding-001` and order-invariant Reciprocal Rank Fusion (`rrf_k = 10.0`) on **both** `global_indian_pc_rules` (with product, active policy version, and `as_of_date` effective-date filtering + bounded candidate backfill) and tenant-isolated `client_documents` (`where={"client_id": client_id}`). Query construction reads active thresholds dynamically from the authoritative policy registry (`query_builder.py`).
+5. **Layer 5 — Guarded LLM Orchestration (LangChain Integrations + Explicit Python Pipeline)**: Uses LangChain model, embedding, message, and callback primitives (`ChatNVIDIA`, `GoogleGenerativeAIEmbeddings`, `SystemMessage`/`HumanMessage`, `UsageMetadataCallbackHandler`, LangSmith `@traceable`) orchestrated in explicit Python functions (not LCEL `|` pipe chains) for strict deterministic authority and shared `<20s` wall-clock SLA deadline enforcement (`ASSESSMENT_SLA_BUDGET_SECONDS=18.0`, returning `HTTP 504` on expiry). Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs **NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b` primary + `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback)**, validates JSON via fenced/balanced `JSONDecoder().raw_decode` + Pydantic v2, strips case-insensitive ungrounded clause citations (`CL-*`), and replaces contradictory narratives with deterministic summaries.
 6. **Layer 6 — Persistent Operations, Lead Onboarding, Wallet, Support & React Workbench**:
    - **Public Landing Page & Lead Capture**: Prospective businesses submit inquiries via **Contact the Team** (`POST /api/leads`), triaged inside the Admin **New Client** queue and converted with one click into assigned 15-digit `File ID` workspaces.
    - **Underwriter Submissions, Rework Queue & Commission Wallet**: Completed 4-step assessed files can be submitted to Admin (`POST /api/clients/{id}/submit`), triggering a **`COMMISSION UPDATED` / `+₹1,000 Credited`** overlay (formal mode toggleable via `Ctrl + Shift + T`), automatic flat **`₹1,000/file`** `CREDIT` ledger persistence (duplicate-guarded), and an **Underwriter `Rework`** queue highlighting files returned by Admin (`ADMIN_RETURNED`).
@@ -108,17 +108,24 @@ flowchart TB
 
 ---
 
-## Verified Benchmark Results (`Docs/evaluation_report.md`)
+## 10-Layer Evaluation Methodology & Verified Results (`Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md`)
 
-| Metric | Offline (Pure BM25) | Live Hybrid (BM25 + `gemini-embedding-001`) | VTU Synopsis Target |
+`backend/scripts/run_evaluation.py` invokes the real `run_client_risk_assessment()` pipeline on isolated SQLite + ChromaDB instances, strictly separating offline-mock runs (`--mode offline-mock`), live retrieval runs (`--mode live-retrieval-mock-llm`), and full live LLM runs (`--mode live-e2e`, which never substitutes mock output on failure).
+
+| Evaluation Layer | Holdout Split (`n = 16`, Disjoint) | Dev Split (`n = 10`) | Mode / Status |
 |---|---:|---:|---|
-| **Untouched Holdout Accuracy (12 cases)** | **100.0% (12/12)** | **100.0% (12/12)** | `>85%` |
-| **Development Split Accuracy (10 cases)** | **100.0% (10/10)** | **100.0% (10/10)** | `>85%` |
-| **IRDAI Product Classification Accuracy** | **100.0%** | **100.0%** | 100% |
-| **Holdout Retrieval P@3 / R@3 / MRR** | 0.333 / 0.500 / 0.542 | **0.389 / 0.556 / 0.556** | — |
-| **Dev Retrieval P@3 / R@3 / MRR** | 0.367 / 0.343 / 0.603 | **0.567 / 0.567 / 0.683** | — |
-| **Pydantic Schema Validity / Unsupported Claims** | **100.0% / 0.0%** | **100.0% / 0.0%** | Zero Schema Drift |
-| **Holdout p95 Latency** | **12.1 ms** | **1,242.5 ms (~1.24s)** | `<20s` SLA |
+| **Deterministic Risk Tier Accuracy** | **93.75% (15/16)** | **100.0% (10/10)** | Verified (`>85%` synopsis target) |
+| **Deterministic Breach F1** | **0.8824** | **0.8235** | Verified |
+| **Guideline Retrieval P@3 / R@3 / MRR** | **0.4792 / 0.6146 / 0.6615** | **0.4333 / 0.3883 / 0.6667** | `offline-mock` (BM25 + offline hash) |
+| **Client-Document Tenant-Isolated Hit Rate** | **100.0%** | **100.0%** | Verified |
+| **Pydantic Validity / Citation Correctness / Unsupported Claims** | **100.0% / 100.0% / 0.0%** | **100.0% / 100.0% / 0.0%** | `MOCK_LLM` through Phase 3 guardrails |
+| **Local Pipeline Latency (p50 / p95 / p99)** | **40.53ms / 53.69ms / 58.00ms** | **p95 107.60ms** | Local pipeline overhead only (`MOCK_LLM`) |
+| **Live E2E LLM Latency (`<20s` SLA)** | **Pending Authorized Live Run** | **Pending Authorized Live Run** | Shared `18.0s` deadline + `HTTP 504` enforced in code |
+
+### Known Limitations
+- **Live E2E LLM Benchmark Pending:** `--mode live-e2e` against NVIDIA NIM + Gemini embeddings requires explicit API authorization and has not yet been measured on the 16-case holdout split; local `offline-mock` latency (`~54ms` p95) does not include upstream network/inference time.
+- **Single-Process Locking & Rate Limiting:** Login/lead rate limiters and policy-write locks are in-memory (`threading.Lock`), suitable for single-instance deployment (SQLite + local ChromaDB). Multi-replica production deployment would require PostgreSQL, Redis rate limiting, and a shared vector service.
+- **Frontend Automated Tests:** Frontend verification currently covers TypeScript strict typechecking (`tsc -b`) and Vite production bundling (`npm run build`); no standalone frontend unit-test runner (`vitest`) or ESLint script is configured.
 
 ---
 
@@ -162,12 +169,13 @@ docker compose up --build
 
 ## Testing, Benchmarking & Documentation
 ```powershell
-.\backend\venv\Scripts\pytest.exe backend\tests -v   # 50 passed (full regression suite)
-.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py          # Offline reproducible benchmark
-.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py --live   # Live Gemini embeddings benchmark
+.\backend\venv\Scripts\pytest.exe backend\tests -v -p no:cacheprovider              # 75 passed (full regression suite)
+.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py --mode offline-mock
+.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py --mode live-retrieval-mock-llm
+.\backend\venv\Scripts\python.exe backend\scripts\run_evaluation.py --mode live-e2e  # Requires explicit API authorization
 cd frontend; npx tsc --noEmit; npm run build
-.\backend\venv\Scripts\python.exe scripts\export_submission.py               # Builds exports/omni-risk-submission.zip
+.\backend\venv\Scripts\python.exe scripts\export_submission.py                       # Builds exports/omni-risk-submission.zip
 ```
-- [Docs/architecture_and_audit.md](Docs/architecture_and_audit.md) — Architecture, Rule Coverage, API & Security Audit
-- [Docs/evaluation_report.md](Docs/evaluation_report.md) — Reproducible Dev & Holdout Evaluation Report
-- [Docs/final_harsh_audit.md](Docs/final_harsh_audit.md) — 100% Synopsis Traceability Matrix, Before/After Benchmarks & Viva Q&A
+- [Docs/FINAL_REMEDIATION_REPORT.md](Docs/FINAL_REMEDIATION_REPORT.md) — Complete Remediation Audit Report (`FIND-01`–`FIND-13h`), Synopsis Compliance Matrix & Deployment Readiness
+- [Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md](Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md) — 10-Layer Evaluation & Shared `<20s` SLA Verification
+- [Docs/COMPREHENSIVE_TECHNICAL_AUDIT.md](Docs/COMPREHENSIVE_TECHNICAL_AUDIT.md) — Independent Forensic Technical Audit Baseline

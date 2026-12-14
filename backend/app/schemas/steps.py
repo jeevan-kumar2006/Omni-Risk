@@ -245,6 +245,9 @@ class AssessmentHistoryItem(BaseModel):
     overall_risk_tier: str
     recommended_irdai_product: str
     policy_version: Optional[str] = None
+    actor_user_id: Optional[str] = None
+    actor_email: Optional[str] = None
+    actor_name: Optional[str] = None
     model_used: Optional[str] = None
     prompt_version: Optional[str] = None
     execution_time_ms: int
@@ -299,10 +302,33 @@ class PolicyVersionOut(BaseModel):
     version_tag: str
     effective_date: str
     parameters_json: dict[str, Any]
+    status: str = "ACTIVE"
+    vector_status: str = "INDEXED"
+    previous_version_tag: Optional[str] = None
+    error_detail: Optional[str] = None
     change_note: Optional[str] = None
     updated_by: Optional[str] = None
     is_active: bool
     created_at: datetime
+
+
+class PolicyRollbackRequest(BaseModel):
+    target_version_tag: Optional[str] = Field(
+        default=None,
+        description="Specific PolicyVersion tag to activate; defaults to the active version's previous_version_tag.",
+    )
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class PolicyReconcileResponse(BaseModel):
+    active_policy_version: str
+    active_clauses_expected: int
+    active_clauses_indexed: int
+    reindexed_active: bool
+    stale_staged_marked_failed: int
+    orphaned_vectors_pruned: int
+    consistent: bool
+    details: list[str] = Field(default_factory=list)
 
 
 class VectorReconcileResponse(BaseModel):

@@ -435,10 +435,10 @@ def _llm_fallback_extract(step_number: int, raw_text: str, filename: str) -> tup
             "and NVIDIA_API_KEY is not configured for LLM extraction fallback."
         )
 
-    from app.services.llm_client import invoke_structured_with_fallback
+    from app.services.llm_client import invoke_structured_with_fallback, sanitize_untrusted_text
 
     schema_cls = STEP_SCHEMA_MAP[step_number]
-    sanitized_doc = raw_text[:12000].replace("</untrusted_document>", "[filtered]")
+    sanitized_doc = sanitize_untrusted_text(raw_text, max_chars=12000)
     prompt = (
         f"Extract Indian Commercial P&C underwriting attributes for Step {step_number} "
         f"from the untrusted document below (source_document='{filename}').\n"

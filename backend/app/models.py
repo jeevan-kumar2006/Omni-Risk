@@ -149,6 +149,9 @@ class AssessmentAudit(Base):
     recommended_irdai_product: Mapped[str] = mapped_column(String(16), nullable=False)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     policy_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    actor_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    actor_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     input_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     deterministic_findings_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -195,6 +198,12 @@ class PolicyVersion(Base):
     version_tag: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     effective_date: Mapped[str] = mapped_column(String(32), nullable=False)
     parameters_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    clauses_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE")  # STAGED | ACTIVE | SUPERSEDED | FAILED | ROLLED_BACK
+    vector_status: Mapped[str] = mapped_column(String(32), nullable=False, default="INDEXED")  # PENDING | INDEXED | FAILED
+    previous_version_tag: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, index=True, nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     change_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

@@ -178,5 +178,65 @@
     "expected_risk_tier": "High",
     "expected_breach_clauses": ["CL-3.1", "CL-7.3"],
     "relevant_clauses": ["CL-7.3", "CL-7.4", "CL-3.1"]
+  },
+  {
+    "case_id": "HOLD-13",
+    "name": "IAR Clean Mega Pharma Logistics Complex (>= Rs 100 Cr, RCC, Operational Sprinklers)",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "27AABCP9011K1Z4", "legal_entity_name": "Pune BioPharma Distribution Hub Pvt Ltd", "pincode": "411057", "occupancy_type": "Pharmaceutical Cold Logistics (Group H)", "reinstatement_value_inr": 1250000000, "sum_insured_inr": 1220000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 5, "roof_construction": "RCC", "floor_area_sqft": 95000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Low (>5km)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "MH-FIRE-2026-4410", "fire_noc_expiry_date": "2028-09-30", "nbc_group": "Group H", "sprinkler_installed": true, "hydrant_status": "Operational Pressurized Ring", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "IAR",
+    "expected_risk_tier": "Low",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-1.1", "CL-3.1", "CL-3.2"]
+  },
+  {
+    "case_id": "HOLD-14",
+    "name": "Incomplete Malnad Cold Storage Submission (Intentionally Skipped Steps 3 & 4, No Fabricated Docs)",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "SKIPPED", "4": "SKIPPED"},
+    "steps": {
+      "1": {"gstin": "29AABCM9102Q1Z6", "legal_entity_name": "Malnad Spice Cold Storage (Holdout)", "pincode": "577222", "occupancy_type": "Spice Cold Storage Warehouse (Group H)", "reinstatement_value_inr": 95000000, "sum_insured_inr": 90000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 12, "roof_construction": "RCC", "floor_area_sqft": 14000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Moderate (Near Stormwater Drain)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": null, "fire_noc_expiry_date": null, "nbc_group": null, "sprinkler_installed": null, "hydrant_status": null, "cea_electrical_audit_valid": null, "fire_noc_status": "MISSING"},
+      "4": {"prior_claims_count_3yr": null, "total_loss_inr": null, "peril_categories": [], "claims_history": "UNVERIFIED"}
+    },
+    "expected_product": "BLUS",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-7.3", "CL-7.4"],
+    "relevant_clauses": ["CL-7.3", "CL-7.4", "CL-2.3"]
+  },
+  {
+    "case_id": "HOLD-15",
+    "name": "BSUS Moderate Risk Precision Workshop With Single Minor Claim (Rs 6.5L) & Valid CEA",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "33AABCP9203R1Z7", "legal_entity_name": "Coimbatore Precision Tooling LLP", "pincode": "641014", "occupancy_type": "Light Engineering Workshop (Group G-1)", "reinstatement_value_inr": 42000000, "sum_insured_inr": 40000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 10, "roof_construction": "RCC", "floor_area_sqft": 8000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Low (>5km)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "TN-FIRE-2025-1190", "fire_noc_expiry_date": "2028-04-30", "nbc_group": "Group G-1", "sprinkler_installed": true, "hydrant_status": "Operational Pressurized Ring", "cea_electrical_audit_valid": true, "fire_noc_status": "VALID"},
+      "4": {"prior_claims_count_3yr": 1, "total_loss_inr": 650000, "peril_categories": ["Fire - Electrical Short-Circuit"], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "BSUS",
+    "expected_risk_tier": "Moderate",
+    "expected_breach_clauses": [],
+    "relevant_clauses": ["CL-1.1", "CL-6.1", "CL-6.2"]
+  },
+  {
+    "case_id": "HOLD-16",
+    "name": "IAR Referral: 18% Underinsurance (>10% IAR Tolerance) + Expired Fire NOC",
+    "step_statuses": {"1": "UPLOADED", "2": "UPLOADED", "3": "UPLOADED", "4": "UPLOADED"},
+    "steps": {
+      "1": {"gstin": "24AABCI9304S1Z8", "legal_entity_name": "Vadodara Petro-Polymer Complex Ltd", "pincode": "390016", "occupancy_type": "Industrial Packaging Plant (Group G-2)", "reinstatement_value_inr": 1500000000, "sum_insured_inr": 1230000000, "valuation_status": "VERIFIED"},
+      "2": {"building_age_years": 14, "roof_construction": "RCC", "floor_area_sqft": 80000, "bis_seismic_zone": "Zone III", "stfi_flood_proximity": "Low (>5km)", "structural_docs": "VERIFIED"},
+      "3": {"fire_noc_number": "GJ-FIRE-2023-7712", "fire_noc_expiry_date": "2024-06-30", "nbc_group": "Group G-2", "sprinkler_installed": true, "hydrant_status": "Operational Pressurized Ring", "cea_electrical_audit_valid": true, "fire_noc_status": "EXPIRED"},
+      "4": {"prior_claims_count_3yr": 0, "total_loss_inr": 0, "peril_categories": [], "claims_history": "VERIFIED"}
+    },
+    "expected_product": "IAR",
+    "expected_risk_tier": "High",
+    "expected_breach_clauses": ["CL-1.2", "CL-3.1"],
+    "relevant_clauses": ["CL-1.1", "CL-1.2", "CL-3.1"]
   }
 ]

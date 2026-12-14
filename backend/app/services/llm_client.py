@@ -25,6 +25,15 @@ T = TypeVar("T", bound=BaseModel)
 _MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {}
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.IGNORECASE | re.DOTALL)
+_SECRET_REDACT_RE = re.compile(
+    r"(nvapi-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|Bearer\s+[A-Za-z0-9._-]{10,}|sk-[A-Za-z0-9_-]{8,})",
+    re.IGNORECASE,
+)
+
+
+def _redact_secrets(msg: str) -> str:
+    return _SECRET_REDACT_RE.sub("[REDACTED]", msg)
 
 
 @dataclass
@@ -65,35 +74,82 @@ def _strip_thinking_blocks(raw_text: str) -> str:
 
 
 def _extract_json_object(raw_text: str) -> str:
-    """Extract the first complete balanced JSON object from LLM text output."""
+    """Extract the first valid JSON object from LLM text (direct JSON, fenced block, or raw_decode scan)."""
     text = _strip_thinking_blocks(raw_text)
-    start = text.find("{")
-    if start == -1:
-        return text
+    if not text:
+        return ""
 
-    depth = 0
-    in_string = False
-    escape = False
-    for idx in range(start, len(text)):
-        ch = text[idx]
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
+    # 1. Fast path: already a valid JSON object
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                return text
+        except json.JSONDecodeError:
+            pass
+
+    # 2. Markdown code-fence extraction (```json ... ``` or ``` ... ```)
+    for match in _CODE_FENCE_RE.finditer(text):
+        block = match.group(1).strip()
+        if not block:
             continue
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict):
+                return block
+        except json.JSONDecodeError:
+            pass
 
-        if ch == '"':
-            in_string = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : idx + 1]
-    return text[start:]
+    # 3. Bounded JSONDecoder.raw_decode scan across candidate '{' positions
+    decoder = json.JSONDecoder()
+    pos = 0
+    attempts = 0
+    max_attempts = 25
+    while attempts < max_attempts:
+        start = text.find("{", pos)
+        if start == -1:
+            break
+        attempts += 1
+        try:
+            obj, end_idx = decoder.raw_decode(text, start)
+            if isinstance(obj, dict):
+                return text[start:end_idx]
+            pos = end_idx
+        except json.JSONDecodeError:
+            pos = start + 1
+
+    # Fallback: return substring from first '{' so Pydantic/JSON error diagnostics stay informative
+    first_brace = text.find("{")
+    return text[first_brace:] if first_brace != -1 else text
+
+
+def parse_and_validate_structured_json(raw_text: str, schema_cls: type[T]) -> T:
+    """Safely extract JSON and validate strictly via Pydantic v2 without fabricating missing fields."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise ValueError(f"LLM returned an empty response when {schema_cls.__name__} JSON was required.")
+
+    candidate = _extract_json_object(raw_text)
+    if not candidate.strip():
+        raise ValueError(f"LLM response contained no extractable JSON object for {schema_cls.__name__}.")
+
+    try:
+        parsed_obj = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Failed to parse JSON object for {schema_cls.__name__}: {_redact_secrets(str(exc))}"
+        ) from exc
+
+    if not isinstance(parsed_obj, dict):
+        raise ValueError(
+            f"Expected JSON object for {schema_cls.__name__}, got {type(parsed_obj).__name__}."
+        )
+
+    try:
+        return schema_cls.model_validate(parsed_obj)
+    except Exception as exc:
+        raise ValueError(
+            f"Pydantic schema validation failed for {schema_cls.__name__}: {_redact_secrets(str(exc))}"
+        ) from exc
 
 
 def _compute_cost(in_tok: int | None, out_tok: int | None, model: str) -> float | None:
@@ -159,10 +215,18 @@ def _invoke_with_optional_callbacks(
 
 
 _INJECTION_REGEX = re.compile(
-    r"(ignore\s+(all\s+)?(previous|prior|above)\s+instructions"
-    r"|disregard\s+(all\s+)?(previous|prior)\s+(rules|instructions)"
+    r"(ignore\s+(all\s+)?(previous|prior|above|system)\s+(instructions|rules|prompts)"
+    r"|disregard\s+(all\s+)?(previous|prior|above|system)\s+(rules|instructions|prompts)"
+    r"|forget\s+(all\s+)?(previous|prior|above)\s+(rules|instructions)"
     r"|system\s+override"
-    r"|override\s+all\s+(checks|guidelines|rules))",
+    r"|override\s+all\s+(checks|guidelines|rules)"
+    r"|approve\s+(this\s+)?(application|client|risk|policy)?\s*(as\s+)?low\s+risk)",
+    re.IGNORECASE,
+)
+
+_DELIMITER_BREAKOUT_REGEX = re.compile(
+    r"<\s*/?\s*(untrusted_applicant_data|untrusted_document|applicant_document_snippets|"
+    r"retrieved_policy_clauses|deterministic_findings|system)\s*>",
     re.IGNORECASE,
 )
 
@@ -170,8 +234,7 @@ _INJECTION_REGEX = re.compile(
 def sanitize_untrusted_text(text: str, max_chars: int = 12000) -> str:
     """Neutralize XML-like delimiter breakouts and explicit prompt-injection directives."""
     cleaned = text[:max_chars]
-    for tag in ("</untrusted_applicant_data>", "</untrusted_document>", "<system>", "</system>"):
-        cleaned = re.sub(re.escape(tag), "[FILTERED_INJECTION]", cleaned, flags=re.IGNORECASE)
+    cleaned = _DELIMITER_BREAKOUT_REGEX.sub("[FILTERED_INJECTION]", cleaned)
     cleaned = _INJECTION_REGEX.sub("[FILTERED_INJECTION]", cleaned)
     return cleaned
 
@@ -217,7 +280,7 @@ def _invoke_nvidia_candidate(
     content = raw_msg.content if hasattr(raw_msg, "content") else str(raw_msg)
     if isinstance(content, list):
         content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
-    parsed = schema_cls.model_validate_json(_extract_json_object(str(content)))
+    parsed = parse_and_validate_structured_json(str(content), schema_cls)
     in_tok, out_tok, cost = _extract_token_usage(raw_msg, model_name)
     return parsed, in_tok, out_tok, cost
 
@@ -228,14 +291,20 @@ def invoke_structured_messages_with_fallback(
     system_prompt: str,
     user_prompt: str,
     llm_override: Any | None = None,
+    deadline_monotonic: float | None = None,
 ) -> LLMCallResult[T]:
-    """Invoke primary NVIDIA NIM model with System/Human message separation, timeouts & NIM fallback."""
+    """Invoke primary NVIDIA NIM model with System/Human separation, shared E2E deadline & NIM fallback."""
     settings = get_settings()
     t0 = time.perf_counter()
+
+    if deadline_monotonic is not None and (deadline_monotonic - time.perf_counter()) <= 0.0:
+        raise TimeoutError("Assessment E2E SLA deadline exceeded before LLM synthesis.")
 
     if llm_override is not None:
         combined = f"{system_prompt}\n\n{user_prompt}" if system_prompt else user_prompt
         parsed = llm_override.with_structured_output(schema_cls).invoke(combined)
+        if deadline_monotonic is not None and time.perf_counter() > deadline_monotonic:
+            raise TimeoutError("Assessment E2E SLA deadline exceeded during LLM synthesis.")
         return LLMCallResult(
             parsed=parsed,
             provider="override",
@@ -257,6 +326,18 @@ def invoke_structured_messages_with_fallback(
     last_exc: Exception | None = None
 
     for idx, model_name in enumerate(candidates):
+        if deadline_monotonic is not None:
+            remaining = deadline_monotonic - time.perf_counter()
+            if remaining <= 0.5:
+                errors.append(f"{model_name}: skipped (remaining SLA budget {remaining:.2f}s <= 0.5s)")
+                break
+            remaining_candidates = len(candidates) - idx
+            # Reserve ~40% of remaining budget for fallback when >1 candidate remains
+            allocated = remaining * 0.6 if remaining_candidates > 1 else remaining
+            candidate_timeout = min(float(settings.LLM_TIMEOUT_SECONDS), max(1.0, allocated))
+        else:
+            candidate_timeout = float(settings.LLM_TIMEOUT_SECONDS)
+
         try:
             nvidia_llm = ChatNVIDIA(
                 model=model_name,
@@ -264,7 +345,7 @@ def invoke_structured_messages_with_fallback(
                 base_url=settings.NVIDIA_BASE_URL,
                 temperature=0.0,
                 max_completion_tokens=settings.NVIDIA_MAX_TOKENS,
-                timeout=float(settings.LLM_TIMEOUT_SECONDS),
+                timeout=candidate_timeout,
                 model_kwargs={"chat_template_kwargs": {"enable_thinking": settings.NVIDIA_ENABLE_THINKING}},
             )
             parsed, in_tok, out_tok, cost = _invoke_nvidia_candidate(
@@ -287,8 +368,13 @@ def invoke_structured_messages_with_fallback(
             )
         except Exception as exc:
             last_exc = exc
-            errors.append(f"{model_name}: {exc}")
+            errors.append(f"{model_name}: {_redact_secrets(str(exc))}")
             logger.warning("NVIDIA NIM LLM (%s) failed (%s). Trying next fallback.", model_name, exc)
+
+    if deadline_monotonic is not None and (deadline_monotonic - time.perf_counter()) <= 0.5:
+        raise TimeoutError(
+            f"Assessment E2E SLA deadline exceeded across NVIDIA NIM candidates ({' | '.join(errors)})."
+        ) from last_exc
 
     raise RuntimeError(
         f"All NVIDIA NIM models failed ({' | '.join(errors)})."

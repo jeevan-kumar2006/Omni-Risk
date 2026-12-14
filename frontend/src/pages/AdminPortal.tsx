@@ -36,20 +36,34 @@ import type {
   ClientLead,
   ClientSummary,
   GuidelineClause,
+  PolicyParamDescriptor,
+  PolicyParamSchemaResponse,
   PolicyVersionItem,
   UnderwriterSubmission,
   UnderwriterWallet,
   User,
 } from '../types/omniRisk';
 
-const CLAUSE_PARAM_KEYS: Record<string, string[]> = {
+// Authoritative mirror of backend CLAUSE_PARAM_MAP (`backend/app/services/underwriting/rule_registry.py`)
+export const CLAUSE_PARAM_KEYS: Record<string, string[]> = {
   'CL-1.1': ['bsus_max_inr', 'blus_max_inr', 'iar_min_inr', 'bsus_deductible_inr', 'blus_deductible_inr', 'sfsp_deductible_inr', 'iar_deductible_inr'],
   'CL-1.2': ['bsus_blus_underinsurance_tolerance_pct', 'sfsp_iar_underinsurance_tolerance_pct'],
-  'CL-2.1': ['expired_noc_max_days'],
-  'CL-2.2': ['sprinkler_mandatory_area_sqft'],
-  'CL-4.2': ['rcc_max_age_years', 'non_rcc_max_age_years'],
-  'CL-5.1': ['high_loss_ratio_count_3yr', 'decline_loss_ratio_count_3yr', 'high_loss_pct_of_sum_insured', 'skipped_claims_min_deductible_inr'],
-  'CL-7.1': ['skipped_docs_risk_floor'],
+  'CL-3.2': ['sprinkler_area_threshold_sqft'],
+  'CL-3.3': ['cea_audit_sum_insured_threshold_inr'],
+  'CL-4.1': ['rcc_max_age_years', 'non_rcc_loading_min_age_years'],
+  'CL-4.2': ['rcc_max_age_years', 'non_rcc_max_age_years', 'non_rcc_decline_age_years'],
+  'CL-5.1': ['moderate_stfi_deductible_inr', 'high_stfi_deductible_inr'],
+  'CL-5.2': ['seismic_high_deductible_inr', 'seismic_structural_check_age_years'],
+  'CL-6.1': [
+    'minor_claim_max_loss_inr',
+    'high_risk_claims_count_threshold',
+    'high_risk_loss_threshold_inr',
+    'decline_claims_count_threshold',
+    'decline_loss_threshold_inr',
+    'claims_elevated_deductible_inr',
+  ],
+  'CL-6.2': ['rsmd_deductible_inr'],
+  'CL-7.4': ['unverified_claims_min_deductible_inr'],
 };
 
 type AdminSection =
@@ -74,6 +88,7 @@ export function AdminPortal() {
   const [section, setSection] = useState<AdminSection>('rulebook');
   const [clauses, setClauses] = useState<GuidelineClause[]>([]);
   const [versions, setVersions] = useState<PolicyVersionItem[]>([]);
+  const [paramSchema, setParamSchema] = useState<PolicyParamSchemaResponse | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [clients, setClients] = useState<ClientSummary[]>([]);
   const [leads, setLeads] = useState<ClientLead[]>([]);
@@ -122,8 +137,9 @@ export function AdminPortal() {
   const loadData = async () => {
     setErrorMsg(null);
     try {
-      const [gList, uList, pList, cList, lList, sList, wList, stats] = await Promise.all([
+      const [gList, pSchema, uList, pList, cList, lList, sList, wList, stats] = await Promise.all([
         apiClient.listGuidelines(),
+        apiClient.getGuidelineParamSchema().catch(() => null),
         apiClient.listUsers(),
         apiClient.listPolicyVersions().catch(() => []),
         apiClient.listClients().catch(() => []),
@@ -133,6 +149,7 @@ export function AdminPortal() {
         apiClient.getAdminProfileStats().catch(() => null),
       ]);
       setClauses(gList);
+      setParamSchema(pSchema);
       setUsers(uList);
       setVersions(pList);
       setClients(cList);
@@ -151,13 +168,27 @@ export function AdminPortal() {
 
   const activeVersion = versions.find((v) => v.is_active) || versions[0];
 
+  const getClauseParamDescriptors = (clauseId: string): PolicyParamDescriptor[] => {
+    const cid = clauseId.toUpperCase();
+    if (paramSchema?.clauses?.[cid]) {
+      return paramSchema.clauses[cid];
+    }
+    const keys = CLAUSE_PARAM_KEYS[cid] || [];
+    return keys.map((k) => ({
+      key: k,
+      type: k.endsWith('_pct') || k.endsWith('_sqft') || k.endsWith('_inr') ? 'float' : 'int',
+      current_value: activeVersion?.parameters_json?.[k] ?? 0,
+      default_value: 0,
+    }));
+  };
+
   const openEditClause = (clause: GuidelineClause) => {
     setEditing({ ...clause });
-    const keys = CLAUSE_PARAM_KEYS[clause.clause_id.toUpperCase()] || [];
+    const descriptors = getClauseParamDescriptors(clause.clause_id);
     const init: Record<string, string> = {};
-    for (const k of keys) {
-      const val = activeVersion?.parameters_json?.[k];
-      init[k] = val !== undefined ? String(val) : '';
+    for (const d of descriptors) {
+      const val = activeVersion?.parameters_json?.[d.key] ?? d.current_value;
+      init[d.key] = val !== undefined ? String(val) : '';
     }
     setEditingParams(init);
   };
@@ -195,14 +226,27 @@ export function AdminPortal() {
     setErrorMsg(null);
     setStatusMsg(null);
 
-    const paramKeys = CLAUSE_PARAM_KEYS[editing.clause_id.toUpperCase()] || [];
+    const descriptors = getClauseParamDescriptors(editing.clause_id);
+    const paramKeys = descriptors.map((d) => d.key);
     const paramsPayload: Record<string, number> = {};
-    for (const k of paramKeys) {
-      const raw = (editingParams[k] || '').trim();
+    for (const d of descriptors) {
+      const raw = (editingParams[d.key] || '').trim();
       if (raw !== '') {
-        paramsPayload[k] = Number(raw);
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) {
+          setErrorMsg(`Invalid numeric value for parameter '${d.key}'.`);
+          setSaving(false);
+          return;
+        }
+        if (d.type === 'int' && !Number.isInteger(parsed)) {
+          setErrorMsg(`Parameter '${d.key}' requires an integer value.`);
+          setSaving(false);
+          return;
+        }
+        paramsPayload[d.key] = parsed;
       }
     }
+    void paramKeys;
 
     try {
       await apiClient.updateGuidelineClause(editing.clause_id, {
@@ -880,22 +924,45 @@ export function AdminPortal() {
 
             {Object.keys(editingParams).length > 0 && (
               <div className="p-3 rounded-lg bg-[#111114] border border-[#232329] space-y-2">
-                <div className="text-xs font-bold text-[#FF6B6B]">
-                  Validated Deterministic Policy Parameters ({editing.clause_id})
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-bold text-[#FF6B6B]">
+                    Validated Deterministic Policy Parameters ({editing.clause_id})
+                  </div>
+                  {(paramSchema?.policy_version || activeVersion?.version_tag) && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#16161B] text-[#A1A1AA] border border-[#2A2A32]">
+                      Active {paramSchema?.policy_version || activeVersion?.version_tag}
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  {Object.entries(editingParams).map(([key, val]) => (
-                    <div key={key}>
-                      <label className="font-mono text-[11px] text-[#A1A1AA] block mb-0.5">{key}</label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={val}
-                        onChange={(e) => setEditingParams({ ...editingParams, [key]: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] font-mono outline-none focus:border-[#E84C3D]"
-                      />
-                    </div>
-                  ))}
+                  {getClauseParamDescriptors(editing.clause_id).map((desc) => {
+                    const key = desc.key;
+                    const val = editingParams[key] ?? '';
+                    const boundsParts: string[] = [];
+                    if (desc.ge !== undefined && desc.ge !== null) boundsParts.push(`>= ${desc.ge}`);
+                    if (desc.gt !== undefined && desc.gt !== null) boundsParts.push(`> ${desc.gt}`);
+                    if (desc.le !== undefined && desc.le !== null) boundsParts.push(`<= ${desc.le}`);
+                    if (desc.lt !== undefined && desc.lt !== null) boundsParts.push(`< ${desc.lt}`);
+                    const activeVal = activeVersion?.parameters_json?.[key] ?? desc.current_value;
+                    return (
+                      <div key={key}>
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <label className="font-mono text-[11px] text-[#E4E4E7]">{key}</label>
+                          <span className="font-mono text-[10px] text-[#71717A]">
+                            Active: {activeVal}
+                            {boundsParts.length > 0 ? ` (${boundsParts.join(', ')})` : ''}
+                          </span>
+                        </div>
+                        <input
+                          type="number"
+                          step={desc.type === 'int' ? '1' : 'any'}
+                          value={val}
+                          onChange={(e) => setEditingParams({ ...editingParams, [key]: e.target.value })}
+                          className="w-full px-2.5 py-1.5 border border-[#2A2A32] rounded bg-[#16161B] text-[#F4F4F5] font-mono outline-none focus:border-[#E84C3D]"
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

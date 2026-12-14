@@ -144,6 +144,13 @@ def _persist_config(state: PolicyConfigState) -> None:
         logger.warning("Could not persist policy config file %s: %s", POLICY_STATE_FILE, exc)
 
 
+def set_active_policy_cache(state: PolicyConfigState) -> None:
+    """Update process-local active policy cache after SQLite activation or rollback."""
+    global _ACTIVE_CONFIG
+    with _LOCK:
+        _ACTIVE_CONFIG = state.model_copy(deep=True)
+
+
 def get_active_policy_config(db: Any | None = None) -> PolicyConfigState:
     """Return active PolicyConfigState (from DB PolicyVersion if present, else memory/file)."""
     global _ACTIVE_CONFIG
@@ -151,7 +158,12 @@ def get_active_policy_config(db: Any | None = None) -> PolicyConfigState:
         try:
             from app.models import PolicyVersion  # available once Phase 6 adds table
 
-            row = db.query(PolicyVersion).filter(PolicyVersion.is_active.is_(True)).order_by(PolicyVersion.created_at.desc()).first()
+            row = (
+                db.query(PolicyVersion)
+                .filter(PolicyVersion.is_active.is_(True), PolicyVersion.status == "ACTIVE")
+                .order_by(PolicyVersion.created_at.desc())
+                .first()
+            )
             if row is not None:
                 params = PolicyParameters.model_validate(row.parameters_json)
                 return PolicyConfigState(
@@ -159,8 +171,8 @@ def get_active_policy_config(db: Any | None = None) -> PolicyConfigState:
                     effective_date=row.effective_date,
                     parameters=params,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Could not load active PolicyVersion from DB (%s); falling back to cached state.", exc)
 
     with _LOCK:
         if _ACTIVE_CONFIG is None:

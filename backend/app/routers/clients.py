@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -597,10 +598,14 @@ def get_my_wallet(
 @router.get("/guidelines")
 def list_underwriter_guidelines(
     _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    """Read-only endpoint exposing all Indian P&C Underwriting Manual clauses to Underwriters."""
+    """Read-only endpoint exposing active Indian P&C Underwriting Manual clauses to Underwriters."""
+    from app.services.underwriting.rule_registry import get_active_policy_config
+
+    active_pv = get_active_policy_config(db=db).policy_version
     vs = get_vector_store()
-    clauses = vs.list_guidelines()
+    clauses = vs.list_guidelines(policy_version=active_pv)
     if clauses:
         return clauses
     settings = get_settings()
@@ -1139,14 +1144,20 @@ def patch_step_json(
 
 @router.post("/{client_id}/assess", response_model=IndianRiskBrief)
 def assess_client(
+    current_user: User = Depends(get_current_user),
     client: Client = Depends(get_owned_client),
     db: Session = Depends(get_db),
 ) -> IndianRiskBrief:
     """Run <10s split-pipeline RAG cross-verification from pre-extracted Step 1-4 JSONs."""
     try:
+        sig = inspect.signature(run_client_risk_assessment)
+        if "actor" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            return run_client_risk_assessment(db=db, client=client, actor=current_user)
         return run_client_risk_assessment(db=db, client=client)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
@@ -1176,6 +1187,9 @@ def list_client_assessments(
             overall_risk_tier=r.overall_risk_tier,
             recommended_irdai_product=r.recommended_irdai_product,
             policy_version=r.policy_version,
+            actor_user_id=r.actor_user_id or r.underwriter_id,
+            actor_email=r.actor_email or (r.underwriter.email if r.underwriter else None),
+            actor_name=r.actor_name or (r.underwriter.full_name if r.underwriter else None),
             model_used=r.model_used,
             prompt_version=r.prompt_version,
             execution_time_ms=r.execution_time_ms,
@@ -1218,6 +1232,9 @@ def compare_client_assessments(
             overall_risk_tier=r.overall_risk_tier,
             recommended_irdai_product=r.recommended_irdai_product,
             policy_version=r.policy_version,
+            actor_user_id=r.actor_user_id or r.underwriter_id,
+            actor_email=r.actor_email or (r.underwriter.email if r.underwriter else None),
+            actor_name=r.actor_name or (r.underwriter.full_name if r.underwriter else None),
             model_used=r.model_used,
             prompt_version=r.prompt_version,
             execution_time_ms=r.execution_time_ms,

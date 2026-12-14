@@ -212,6 +212,23 @@ export interface PolicyVersionItem {
   created_at: string;
 }
 
+export interface PolicyParamDescriptor {
+  key: string;
+  type: 'int' | 'float';
+  current_value: number;
+  default_value: number;
+  gt?: number | null;
+  ge?: number | null;
+  lt?: number | null;
+  le?: number | null;
+}
+
+export interface PolicyParamSchemaResponse {
+  policy_version: string;
+  effective_date: string;
+  clauses: Record<string, PolicyParamDescriptor[]>;
+}
+
 export interface JsonProfileImportResponse {
   client: ClientDetail;
   assessment?: IndianRiskBrief | null;

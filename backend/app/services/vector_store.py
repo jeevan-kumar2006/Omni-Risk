@@ -6,6 +6,7 @@ import logging
 import math
 import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -283,10 +284,22 @@ class DualNamespaceVectorStore:
             )
         return self._embeddings_client
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    def _raw_embed_texts(self, texts: list[str]) -> list[list[float]]:
+        """Embed documents/passages for indexing (`RETRIEVAL_DOCUMENT`)."""
         if not texts:
             return []
         return self._get_embeddings().embed_documents(texts)
+
+    embed_texts = _raw_embed_texts
+
+    def embed_queries(self, queries: list[str]) -> list[list[float]]:
+        """Embed search queries using `RETRIEVAL_QUERY` task type (preserving batching & test mocks)."""
+        if not queries:
+            return []
+        bound_fn = getattr(self.embed_texts, "__func__", self.embed_texts)
+        if bound_fn is not _BASE_EMBED_TEXTS and "embed_queries" not in self.__dict__:
+            return self.embed_texts(queries)
+        return self._get_embeddings().embed_documents(queries, task_type="RETRIEVAL_QUERY")
 
     def embed_query(self, query: str) -> list[float]:
         return self._get_embeddings().embed_query(query)
@@ -310,8 +323,13 @@ class DualNamespaceVectorStore:
             metadata={"hnsw:space": "cosine"},
         )
 
-    def ingest_clauses(self, clauses: list[dict[str, Any]], reset: bool = False) -> int:
-        """Embed-before-delete atomic clause ingestion."""
+    def ingest_clauses(
+        self,
+        clauses: list[dict[str, Any]],
+        reset: bool = False,
+        policy_version: str | None = None,
+    ) -> int:
+        """Embed-before-delete atomic clause ingestion (optionally version-scoped by policy_version)."""
         if not clauses:
             return 0
 
@@ -322,17 +340,29 @@ class DualNamespaceVectorStore:
         if reset:
             self.reset_global_collection()
 
-        new_ids = {c["id"] for c in clauses}
+        ids = [
+            f"{policy_version}::{c['source_document']}::{c['clause_id']}"
+            if policy_version
+            else c["id"]
+            for c in clauses
+        ]
+        new_ids = set(ids)
         stale_ids: list[str] = []
-        for c in clauses:
-            existing = self.global_collection.get(where={"clause_id": c["clause_id"]}, include=[])
-            for eid in existing.get("ids") or []:
+        if policy_version:
+            existing_pv = self.global_collection.get(where={"policy_version": policy_version}, include=[])
+            for eid in existing_pv.get("ids") or []:
                 if eid not in new_ids:
                     stale_ids.append(eid)
+        else:
+            for c in clauses:
+                existing = self.global_collection.get(where={"clause_id": c["clause_id"]}, include=[])
+                for eid in existing.get("ids") or []:
+                    if eid not in new_ids:
+                        stale_ids.append(eid)
 
-        ids = [c["id"] for c in clauses]
-        metadatas = [
-            {
+        metadatas = []
+        for c in clauses:
+            meta_dict: dict[str, Any] = {
                 "clause_id": c["clause_id"],
                 "title": c["title"],
                 "category": c["category"],
@@ -340,8 +370,10 @@ class DualNamespaceVectorStore:
                 "effective_date": c["effective_date"],
                 "source_document": c["source_document"],
             }
-            for c in clauses
-        ]
+            if policy_version:
+                meta_dict["policy_version"] = policy_version
+            metadatas.append(meta_dict)
+
         self.global_collection.upsert(
             ids=ids,
             documents=docs,
@@ -351,6 +383,32 @@ class DualNamespaceVectorStore:
         if stale_ids:
             self.global_collection.delete(ids=stale_ids)
         return len(clauses)
+
+    def delete_policy_version_vectors(self, policy_version: str) -> int:
+        """Remove all global guideline vectors belonging to a specific policy_version."""
+        existing = self.global_collection.get(where={"policy_version": policy_version}, include=[])
+        ids = existing.get("ids") or []
+        if ids:
+            self.global_collection.delete(ids=ids)
+        return len(ids)
+
+    def policy_version_clause_ids(self, policy_version: str) -> set[str]:
+        """Return set of clause_ids currently indexed in ChromaDB for a specific policy_version."""
+        res = self.global_collection.get(where={"policy_version": policy_version}, include=["metadatas"])
+        return {
+            str((m or {}).get("clause_id", "")).upper()
+            for m in (res.get("metadatas") or [])
+            if (m or {}).get("clause_id")
+        }
+
+    def list_indexed_policy_versions(self) -> set[str]:
+        """Return all distinct policy_version tags present in global_indian_pc_rules."""
+        res = self.global_collection.get(include=["metadatas"])
+        return {
+            str((m or {}).get("policy_version"))
+            for m in (res.get("metadatas") or [])
+            if (m or {}).get("policy_version")
+        }
 
     def upsert_single_clause(
         self,
@@ -385,8 +443,26 @@ class DualNamespaceVectorStore:
             self.global_collection.delete(ids=ids)
         return len(ids)
 
-    def list_guidelines(self) -> list[dict[str, Any]]:
-        res = self.global_collection.get(include=["documents", "metadatas"])
+    def list_guidelines(self, policy_version: str | None = None) -> list[dict[str, Any]]:
+        if policy_version:
+            res = self.global_collection.get(
+                where={"policy_version": policy_version},
+                include=["documents", "metadatas"],
+            )
+            if not (res.get("ids") or []):
+                # Fallback to untagged legacy vectors only if this version has no tagged rows yet
+                all_res = self.global_collection.get(include=["documents", "metadatas"])
+                ids_f, docs_f, metas_f = [], [], []
+                for idx, doc_id in enumerate(all_res.get("ids") or []):
+                    m = (all_res.get("metadatas") or [])[idx] or {}
+                    if not m.get("policy_version"):
+                        ids_f.append(doc_id)
+                        docs_f.append((all_res.get("documents") or [])[idx] or "")
+                        metas_f.append(m)
+                res = {"ids": ids_f, "documents": docs_f, "metadatas": metas_f}
+        else:
+            res = self.global_collection.get(include=["documents", "metadatas"])
+
         items: list[dict[str, Any]] = []
         for idx, doc_id in enumerate(res.get("ids") or []):
             meta = (res.get("metadatas") or [])[idx] or {}
@@ -406,6 +482,58 @@ class DualNamespaceVectorStore:
         items.sort(key=lambda x: x["clause_id"])
         return items
 
+    @staticmethod
+    def _is_clause_eligible(
+        meta: dict[str, Any],
+        product_tier: str | None = None,
+        as_of_date: str | None = None,
+    ) -> bool:
+        """Evaluate product tier, explicit policy status, and ISO effective_date eligibility."""
+        raw_status = meta.get("status")
+        if raw_status is not None and str(raw_status).strip().upper() not in {"ACTIVE", "PUBLISHED"}:
+            return False
+
+        if product_tier:
+            tier_raw = str(meta.get("irdai_product_tier") or "ALL").strip().upper()
+            tier_tokens = [tok for tok in re.split(r"[/,|\s]+", tier_raw) if tok]
+            if "ALL" not in tier_tokens and product_tier.strip().upper() not in tier_tokens:
+                return False
+
+        if as_of_date:
+            try:
+                as_of_parsed = date.fromisoformat(str(as_of_date).strip())
+            except ValueError:
+                logger.warning("Invalid as_of_date '%s' supplied to query_global_rules; excluding clause.", as_of_date)
+                return False
+
+            eff_raw = meta.get("effective_date")
+            if not eff_raw:
+                logger.warning("Clause '%s' missing effective_date; excluding under as_of_date=%s.", meta.get("clause_id"), as_of_date)
+                return False
+            try:
+                eff_parsed = date.fromisoformat(str(eff_raw).strip())
+            except ValueError:
+                logger.warning(
+                    "Clause '%s' has malformed effective_date '%s'; excluding.",
+                    meta.get("clause_id"),
+                    eff_raw,
+                )
+                return False
+            if eff_parsed > as_of_parsed:
+                return False
+
+            exp_raw = meta.get("expiry_date")
+            if exp_raw:
+                try:
+                    exp_parsed = date.fromisoformat(str(exp_raw).strip())
+                    if exp_parsed < as_of_parsed:
+                        return False
+                except ValueError:
+                    logger.warning("Clause '%s' has malformed expiry_date '%s'; excluding.", meta.get("clause_id"), exp_raw)
+                    return False
+
+        return True
+
     @traceable(run_type="retriever", name="chroma_global_indian_pc_rules")
     def query_global_rules(
         self,
@@ -414,8 +542,12 @@ class DualNamespaceVectorStore:
         max_total: int = 12,
         product_tier: str | None = None,
         as_of_date: str | None = None,
+        policy_version: str | None = None,
         min_dense_score: float = 0.0,
         lexical_only: bool = False,
+        rrf_k: float = 10.0,
+        dense_weight: float = 1.0,
+        bm25_weight: float = 1.0,
     ) -> list[dict[str, Any]]:
         """Hybrid Dense + BM25 RRF retrieval (or pure BM25 when lexical_only=True or embeddings unavailable)."""
         if not queries:
@@ -475,17 +607,26 @@ class DualNamespaceVectorStore:
             if not all_ids:
                 return []
 
-        # Apply product-tier & effective-date eligibility filter
+        # Enforce policy_version isolation so staged/failed/superseded vectors are NEVER retrieved
+        has_exact_pv = bool(
+            policy_version and any((m or {}).get("policy_version") == policy_version for m in all_metas)
+        )
+
+        # Apply policy_version, product-tier, status & explicit effective-date eligibility filter
         eligible_indices: list[int] = []
         for i, meta in enumerate(all_metas):
             m = meta or {}
-            tier = (m.get("irdai_product_tier") or "ALL").upper()
-            eff = m.get("effective_date") or ""
-            if product_tier and tier != "ALL" and product_tier.upper() not in tier:
-                continue
-            if as_of_date and eff and eff > as_of_date:
-                continue
-            eligible_indices.append(i)
+            row_pv = m.get("policy_version")
+            if policy_version:
+                if has_exact_pv:
+                    if row_pv != policy_version:
+                        continue
+                else:
+                    # Legacy untagged fallback: exclude any vector explicitly tagged for another version
+                    if row_pv is not None:
+                        continue
+            if self._is_clause_eligible(m, product_tier=product_tier, as_of_date=as_of_date):
+                eligible_indices.append(i)
 
         if not eligible_indices:
             return []
@@ -493,30 +634,46 @@ class DualNamespaceVectorStore:
         elig_docs = [all_docs[i] for i in eligible_indices]
         elig_metas = [all_metas[i] or {} for i in eligible_indices]
         elig_ids = [all_ids[i] for i in eligible_indices]
+        elig_id_to_idx = {doc_id: idx for idx, doc_id in enumerate(elig_ids)}
 
         bm25 = _BM25Index(elig_docs)
         dense_res: dict[str, Any] = {"ids": [], "distances": []}
         if not use_lexical_only and total > 0:
             try:
-                query_embeddings = self.embed_texts(queries)
-                n_results = min(max(top_k * 2, 6), total)
+                query_embeddings = self.embed_queries(queries)
+                n_results = min(max(top_k * 4, 16), total)
                 dense_res = self.global_collection.query(
                     query_embeddings=query_embeddings,
                     n_results=n_results,
                     include=["documents", "metadatas", "distances"],
                 )
+                # Bounded candidate backfill if post-filtering left too few eligible dense hits
+                eligible_dense_ids = {
+                    did
+                    for row_ids in (dense_res.get("ids") or [])
+                    for did in row_ids
+                    if did in elig_id_to_idx
+                }
+                if len(eligible_dense_ids) < top_k and n_results < total:
+                    expanded_n = min(max(top_k * 8, 50), total)
+                    dense_res = self.global_collection.query(
+                        query_embeddings=query_embeddings,
+                        n_results=expanded_n,
+                        include=["documents", "metadatas", "distances"],
+                    )
             except Exception as exc:
                 logger.warning(
                     "Dense embedding query failed (%s); falling back to BM25 lexical retrieval.",
                     exc,
                 )
 
-        rrf_k = 10.0
-        best_by_clause: dict[str, dict[str, Any]] = {}
-        elig_id_to_idx = {doc_id: idx for idx, doc_id in enumerate(elig_ids)}
+        # Stage 1: Candidate generation per query (dense + BM25)
+        clause_query_rrf: dict[str, list[float]] = {}
+        clause_best_dense: dict[str, float] = {}
+        clause_best_bm25: dict[str, float] = {}
+        clause_meta_idx: dict[str, int] = {}
 
         for q_idx, query_text in enumerate(queries):
-            # Dense ranking map
             q_ids = ((dense_res.get("ids") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("ids") else []
             q_dists = ((dense_res.get("distances") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("distances") else []
             dense_scores_by_cid: dict[str, float] = {}
@@ -533,9 +690,9 @@ class DualNamespaceVectorStore:
                 if cid not in dense_ranks_by_cid:
                     dense_ranks_by_cid[cid] = rank_counter
                     dense_scores_by_cid[cid] = dense_score
+                    clause_meta_idx.setdefault(cid, e_idx)
                     rank_counter += 1
 
-            # BM25 lexical ranking map
             bm25_scores = bm25.score_all(query_text)
             bm25_ranked = sorted(
                 ((idx, sc) for idx, sc in enumerate(bm25_scores) if sc > 0),
@@ -549,49 +706,49 @@ class DualNamespaceVectorStore:
                 if cid and cid not in bm25_ranks_by_cid:
                     bm25_ranks_by_cid[cid] = b_rank
                     bm25_scores_by_cid[cid] = b_sc
+                    clause_meta_idx.setdefault(cid, e_idx)
 
-            # Fuse candidates via Reciprocal Rank Fusion
-            for e_idx, meta in enumerate(elig_metas):
-                cid = meta.get("clause_id", "")
-                if not cid:
-                    continue
+            # Stage 2: Fuse candidates via RRF and separate dense-only relevance filtering from BM25 scale
+            for cid in set(dense_ranks_by_cid) | set(bm25_ranks_by_cid):
                 d_rank = dense_ranks_by_cid.get(cid)
                 b_rank = bm25_ranks_by_cid.get(cid)
-                if d_rank is None and b_rank is None:
-                    continue
-
                 d_score = dense_scores_by_cid.get(cid, 0.0)
                 b_score = bm25_scores_by_cid.get(cid, 0.0)
-                if d_score < min_dense_score and b_score <= 0.0:
+
+                if d_rank is not None and b_rank is None and min_dense_score > 0.0 and d_score < min_dense_score:
                     continue
 
-                rrf_score = (1.0 / (rrf_k + d_rank) if d_rank else 0.0) + (
-                    1.0 / (rrf_k + b_rank) if b_rank else 0.0
+                rrf_score = (dense_weight / (rrf_k + d_rank) if d_rank else 0.0) + (
+                    bm25_weight / (rrf_k + b_rank) if b_rank else 0.0
                 )
+                clause_query_rrf.setdefault(cid, []).append(rrf_score)
+                clause_best_dense[cid] = max(clause_best_dense.get(cid, -1.0), d_score)
+                clause_best_bm25[cid] = max(clause_best_bm25.get(cid, 0.0), b_score)
 
-                prev = best_by_clause.get(cid)
-                if prev is None:
-                    best_by_clause[cid] = {
-                        "id": elig_ids[e_idx],
-                        "clause_id": cid,
-                        "title": meta.get("title", ""),
-                        "category": meta.get("category", ""),
-                        "irdai_product_tier": meta.get("irdai_product_tier", "ALL"),
-                        "effective_date": meta.get("effective_date", ""),
-                        "source_document": meta.get("source_document", ""),
-                        "excerpt": elig_docs[e_idx],
-                        "score": round(rrf_score, 6),
-                        "dense_score": round(d_score, 4),
-                        "bm25_score": round(b_score, 4),
-                    }
-                else:
-                    hi = max(prev["score"], rrf_score)
-                    lo = min(prev["score"], rrf_score)
-                    prev["score"] = round(hi + 0.15 * lo, 6)
-                    prev["dense_score"] = max(prev["dense_score"], round(d_score, 4))
-                    prev["bm25_score"] = max(prev["bm25_score"], round(b_score, 4))
+        # Commutative multi-query aggregation (sorted top-2 query RRF contributions -> query-order invariant)
+        results: list[dict[str, Any]] = []
+        for cid, q_scores in clause_query_rrf.items():
+            e_idx = clause_meta_idx[cid]
+            meta = elig_metas[e_idx]
+            sorted_q = sorted(q_scores, reverse=True)
+            fused_score = sorted_q[0] + (0.15 * sorted_q[1] if len(sorted_q) > 1 else 0.0)
+            results.append(
+                {
+                    "id": elig_ids[e_idx],
+                    "clause_id": cid,
+                    "title": meta.get("title", ""),
+                    "category": meta.get("category", ""),
+                    "irdai_product_tier": meta.get("irdai_product_tier", "ALL"),
+                    "effective_date": meta.get("effective_date", ""),
+                    "source_document": meta.get("source_document", ""),
+                    "excerpt": elig_docs[e_idx],
+                    "score": round(fused_score, 6),
+                    "dense_score": round(max(0.0, clause_best_dense.get(cid, 0.0)), 4),
+                    "bm25_score": round(clause_best_bm25.get(cid, 0.0), 4),
+                }
+            )
 
-        ranked = sorted(best_by_clause.values(), key=lambda item: item["score"], reverse=True)
+        ranked = sorted(results, key=lambda item: (-item["score"], item["clause_id"]))
         return ranked[:max_total]
 
     # ------------------------------------------------------------------
@@ -661,83 +818,129 @@ class DualNamespaceVectorStore:
         queries: list[str],
         top_k: int = 2,
         max_total: int = 8,
+        rrf_k: float = 10.0,
+        lexical_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Query `client_documents` strictly isolated by `where={'client_id': str(client_id)}` via batched embeddings."""
-        client_total = self.client_doc_count(client_id=str(client_id))
-        if client_total == 0 or not queries:
+        """Hybrid Dense + BM25 RRF query over `client_documents` strictly isolated by `client_id`."""
+        if not queries:
             return []
 
-        n_results = min(top_k, client_total)
-        try:
-            query_embeddings = self.embed_texts(queries)
-            res = self.client_collection.query(
-                query_embeddings=query_embeddings,
-                n_results=n_results,
-                where={"client_id": str(client_id)},
-                include=["documents", "metadatas", "distances"],
-            )
-        except Exception as exc:
-            logger.warning(
-                "Client document dense query failed (%s); falling back to BM25 lexical search.",
-                exc,
-            )
-            rows = self.client_collection.get(
-                where={"client_id": str(client_id)},
-                include=["documents", "metadatas"],
-            )
-            c_ids = rows.get("ids") or []
-            c_docs = rows.get("documents") or []
-            c_metas = rows.get("metadatas") or []
-            if not c_ids:
-                return []
-            bm25 = _BM25Index(c_docs)
-            scored: dict[str, dict[str, Any]] = {}
-            for q in queries:
-                for idx, sc in enumerate(bm25.score_all(q)):
-                    if sc <= 0:
-                        continue
-                    doc_id = c_ids[idx]
-                    meta = c_metas[idx] or {}
-                    if str(meta.get("client_id")) != str(client_id):
-                        continue
-                    prev = scored.get(doc_id)
-                    if prev is None or sc > prev["score"]:
-                        scored[doc_id] = {
-                            "id": doc_id,
-                            "step_number": int(meta.get("step_number", 0)),
-                            "page_number": meta.get("page_number"),
-                            "source_document": meta.get("source_document", ""),
-                            "excerpt": c_docs[idx],
-                            "score": round(float(sc), 4),
-                        }
-            return sorted(scored.values(), key=lambda x: x["score"], reverse=True)[:max_total]
+        rows = self.client_collection.get(
+            where={"client_id": str(client_id)},
+            include=["documents", "metadatas"],
+        )
+        raw_ids = rows.get("ids") or []
+        raw_docs = rows.get("documents") or []
+        raw_metas = rows.get("metadatas") or []
 
-        best_by_id: dict[str, dict[str, Any]] = {}
-        for q_idx in range(len(queries)):
-            ids = (res.get("ids") or [[]])[q_idx]
-            docs = (res.get("documents") or [[]])[q_idx]
-            metas = (res.get("metadatas") or [[]])[q_idx]
-            dists = (res.get("distances") or [[]])[q_idx]
+        c_ids: list[str] = []
+        c_docs: list[str] = []
+        c_metas: list[dict[str, Any]] = []
+        for did, doc, meta in zip(raw_ids, raw_docs, raw_metas):
+            m = meta or {}
+            if str(m.get("client_id")) != str(client_id):
+                continue
+            c_ids.append(did)
+            c_docs.append(doc or "")
+            c_metas.append(m)
 
-            for doc_id, doc, meta, dist in zip(ids, docs, metas, dists):
-                if str((meta or {}).get("client_id")) != str(client_id):
+        if not c_ids:
+            return []
+
+        c_id_to_idx = {did: idx for idx, did in enumerate(c_ids)}
+        bm25 = _BM25Index(c_docs)
+        dense_res: dict[str, Any] = {"ids": [], "distances": []}
+
+        if not lexical_only:
+            n_results = min(max(top_k * 2, 6), len(c_ids))
+            try:
+                query_embeddings = self.embed_queries(queries)
+                dense_res = self.client_collection.query(
+                    query_embeddings=query_embeddings,
+                    n_results=n_results,
+                    where={"client_id": str(client_id)},
+                    include=["documents", "metadatas", "distances"],
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Client document dense query failed (%s); falling back to BM25 lexical search.",
+                    exc,
+                )
+
+        doc_query_rrf: dict[str, list[float]] = {}
+        doc_best_dense: dict[str, float] = {}
+        doc_best_bm25: dict[str, float] = {}
+
+        for q_idx, query_text in enumerate(queries):
+            q_ids = ((dense_res.get("ids") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("ids") else []
+            q_dists = ((dense_res.get("distances") or [[]] * (q_idx + 1))[q_idx]) if dense_res.get("distances") else []
+            dense_ranks: dict[str, int] = {}
+            dense_scores: dict[str, float] = {}
+            rank_counter = 1
+            for did, dist in zip(q_ids, q_dists):
+                idx = c_id_to_idx.get(did)
+                if idx is None:
                     continue
-                score = 1.0 - float(dist)
-                prev = best_by_id.get(doc_id)
-                if prev is None or score > prev["score"]:
-                    best_by_id[doc_id] = {
-                        "id": doc_id,
-                        "step_number": int((meta or {}).get("step_number", 0)),
-                        "page_number": (meta or {}).get("page_number"),
-                        "source_document": (meta or {}).get("source_document", ""),
-                        "excerpt": doc,
-                        "score": round(score, 4),
-                    }
+                if str(c_metas[idx].get("client_id")) != str(client_id):
+                    continue
+                if did not in dense_ranks:
+                    dense_ranks[did] = rank_counter
+                    dense_scores[did] = 1.0 - float(dist)
+                    rank_counter += 1
 
-        ranked = sorted(best_by_id.values(), key=lambda item: item["score"], reverse=True)
+            bm25_scores = bm25.score_all(query_text)
+            bm25_ranked = sorted(
+                ((idx, sc) for idx, sc in enumerate(bm25_scores) if sc > 0),
+                key=lambda x: x[1],
+                reverse=True,
+            )[: max(top_k * 2, 6)]
+            bm25_ranks: dict[str, int] = {}
+            bm25_score_map: dict[str, float] = {}
+            for b_rank, (idx, sc) in enumerate(bm25_ranked, start=1):
+                did = c_ids[idx]
+                bm25_ranks[did] = b_rank
+                bm25_score_map[did] = sc
+
+            for did in set(dense_ranks) | set(bm25_ranks):
+                d_rank = dense_ranks.get(did)
+                b_rank = bm25_ranks.get(did)
+                rrf_score = (1.0 / (rrf_k + d_rank) if d_rank else 0.0) + (
+                    1.0 / (rrf_k + b_rank) if b_rank else 0.0
+                )
+                doc_query_rrf.setdefault(did, []).append(rrf_score)
+                if did in dense_scores:
+                    doc_best_dense[did] = max(doc_best_dense.get(did, -1.0), dense_scores[did])
+                if did in bm25_score_map:
+                    doc_best_bm25[did] = max(doc_best_bm25.get(did, 0.0), bm25_score_map[did])
+
+        if not doc_query_rrf:
+            # If zero dense hits and zero BM25 positive scores, return empty rather than random chunks
+            return []
+
+        results: list[dict[str, Any]] = []
+        for did, q_scores in doc_query_rrf.items():
+            idx = c_id_to_idx[did]
+            meta = c_metas[idx]
+            sorted_q = sorted(q_scores, reverse=True)
+            fused_score = sorted_q[0] + (0.15 * sorted_q[1] if len(sorted_q) > 1 else 0.0)
+            results.append(
+                {
+                    "id": did,
+                    "step_number": int(meta.get("step_number", 0)),
+                    "page_number": meta.get("page_number"),
+                    "source_document": meta.get("source_document", ""),
+                    "excerpt": c_docs[idx],
+                    "score": round(fused_score, 6),
+                    "dense_score": round(max(0.0, doc_best_dense.get(did, 0.0)), 4),
+                    "bm25_score": round(doc_best_bm25.get(did, 0.0), 4),
+                }
+            )
+
+        ranked = sorted(results, key=lambda item: (-item["score"], item["id"]))
         return ranked[:max_total]
 
 
+_BASE_EMBED_TEXTS = DualNamespaceVectorStore._raw_embed_texts
 _vector_store_instance: DualNamespaceVectorStore | None = None
 
 

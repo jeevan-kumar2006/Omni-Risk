@@ -1,8 +1,10 @@
-"""Attribute-driven Hybrid Query Builder (no raw JSON embedding, no false negatives)."""
+"""Attribute-driven Hybrid Query Builder (policy-config-aware, no raw JSON embedding)."""
 
 from __future__ import annotations
 
 from typing import Any
+
+from app.services.underwriting.rule_registry import PolicyConfigState, get_active_policy_config
 
 
 def _format_inr_short(amount: float | int | None) -> str:
@@ -16,12 +18,18 @@ def _format_inr_short(amount: float | int | None) -> str:
     return f"Rs {int(val):,}"
 
 
-def build_targeted_queries(step_payloads: dict[int, dict[str, Any]]) -> dict[str, list[str]]:
+def build_targeted_queries(
+    step_payloads: dict[int, dict[str, Any]],
+    config: PolicyConfigState | None = None,
+) -> dict[str, list[str]]:
     """Translate persisted Step 1-4 attributes into focused natural-language RAG queries.
 
-    Never embeds raw JSON brackets, never assumes False from None, and never injects
-    irrelevant hazardous-chemical or roof-age terms for clean low-hazard offices.
+    Obtains numeric thresholds from `PolicyConfigState` (authoritative policy registry) rather than
+    hardcoding duplicated underwriting limits, and never embeds raw JSON brackets.
     """
+    cfg = config or get_active_policy_config()
+    params = cfg.parameters
+
     s1 = step_payloads.get(1) or {}
     s2 = step_payloads.get(2) or {}
     s3 = step_payloads.get(3) or {}
@@ -34,13 +42,14 @@ def build_targeted_queries(step_payloads: dict[int, dict[str, Any]]) -> dict[str
     rv = s1.get("reinstatement_value_inr")
     si = s1.get("sum_insured_inr")
     occupancy = s1.get("occupancy_type") or "commercial occupancy"
+    min_tol = min(params.bsus_blus_underinsurance_tolerance_pct, params.sfsp_iar_underinsurance_tolerance_pct)
     underins_note = ""
     if rv and si and float(rv) > 0:
         pct = max(0.0, (float(rv) - float(si)) / float(rv) * 100.0)
-        if pct >= 10.0:
+        if pct >= min_tol:
             underins_note = (
-                f"IRDAI 15 percent Underinsurance Tolerance Sum Insured Adequacy "
-                f"Pro-Rata Condition of Average {pct:.1f} percent underinsured"
+                f"IRDAI {int(params.bsus_blus_underinsurance_tolerance_pct)} percent Underinsurance Tolerance "
+                f"Sum Insured Adequacy Pro-Rata Condition of Average {pct:.1f} percent underinsured"
             )
     if underins_note:
         global_queries.append(underins_note)
@@ -75,10 +84,10 @@ def build_targeted_queries(step_payloads: dict[int, dict[str, Any]]) -> dict[str
     else:
         occ_parts.append(f"NBC 2016 Part 4 Occupancy Hazard Classification {nbc_group} {occupancy}".strip())
 
-    if roof in {"Asbestos", "Metal Sheet"} and age is not None and int(age) >= 15:
+    if roof in {"Asbestos", "Metal Sheet"} and age is not None and int(age) >= params.non_rcc_loading_min_age_years:
         occ_parts.append(
             f"Roof Age Limit Textile Garment Industrial Occupancies {roof} roof {age} years "
-            f"25 years 35 years Structural Stability Roof Audit Certificate"
+            f"{params.non_rcc_max_age_years} years {params.non_rcc_decline_age_years} years Structural Stability Roof Audit Certificate"
         )
     elif roof in {"Asbestos", "Metal Sheet"}:
         occ_parts.append(f"Roof Construction Material Grading {roof} non-RCC light roofing")
@@ -104,7 +113,9 @@ def build_targeted_queries(step_payloads: dict[int, dict[str, Any]]) -> dict[str
         fire_parts.append(f"State Fire Department NOC Validity {nbc_group}".strip())
 
     if sprinkler is False:
-        fire_parts.append("Automatic Sprinkler Pressurized Hydrant Ring 10000 sq ft TAC non-sprinklered")
+        fire_parts.append(
+            f"Automatic Sprinkler Pressurized Hydrant Ring {int(params.sprinkler_area_threshold_sqft)} sq ft TAC non-sprinklered"
+        )
     elif sprinkler is True:
         fire_parts.append("automatic sprinkler installed operational hydrant")
     else:
@@ -140,7 +151,8 @@ def build_targeted_queries(step_payloads: dict[int, dict[str, Any]]) -> dict[str
     perils = " ".join(s4.get("peril_categories") or [])
     if claims_count is None:
         global_queries.append(
-            "Governance Skipped Unverified Step 4 Prior Claims Ledger Loss Run 10000 deductible loss-loading"
+            f"Governance Skipped Unverified Step 4 Prior Claims Ledger Loss Run "
+            f"{params.unverified_claims_min_deductible_inr} deductible loss-loading"
         )
     elif int(claims_count) > 0:
         global_queries.append(

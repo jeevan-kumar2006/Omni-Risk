@@ -74,6 +74,37 @@ def _ensure_sqlite_schema(db: Session) -> None:
     if s_cols and "closed_by_admin" not in s_cols:
         db.execute(text("ALTER TABLE support_tickets ADD COLUMN closed_by_admin BOOLEAN NOT NULL DEFAULT 0"))
 
+    a_cols = _cols("assessment_audits")
+    if a_cols:
+        if "actor_user_id" not in a_cols:
+            db.execute(text("ALTER TABLE assessment_audits ADD COLUMN actor_user_id VARCHAR(36)"))
+        if "actor_email" not in a_cols:
+            db.execute(text("ALTER TABLE assessment_audits ADD COLUMN actor_email VARCHAR(255)"))
+        if "actor_name" not in a_cols:
+            db.execute(text("ALTER TABLE assessment_audits ADD COLUMN actor_name VARCHAR(255)"))
+
+    p_cols = _cols("policy_versions")
+    if p_cols:
+        if "clauses_json" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN clauses_json JSON"))
+        if "status" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'"))
+            db.execute(text("UPDATE policy_versions SET status = 'SUPERSEDED' WHERE is_active = 0"))
+        if "vector_status" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN vector_status VARCHAR(32) NOT NULL DEFAULT 'INDEXED'"))
+        if "previous_version_tag" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN previous_version_tag VARCHAR(32)"))
+        if "idempotency_key" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN idempotency_key VARCHAR(128)"))
+            db.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_policy_versions_idempotency_key "
+                    "ON policy_versions (idempotency_key)"
+                )
+            )
+        if "error_detail" not in p_cols:
+            db.execute(text("ALTER TABLE policy_versions ADD COLUMN error_detail TEXT"))
+
     db.commit()
 
 
@@ -84,7 +115,17 @@ def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | Non
     _ensure_sqlite_schema(db)
     stats = {"users_created": 0, "clauses_ingested": 0, "clients_created": 0, "client_docs_embedded": 0}
 
-    # 0. Ensure baseline active PolicyVersion row exists in SQLite
+    # 0. Ensure baseline active PolicyVersion row exists in SQLite (with authoritative clauses snapshot)
+    seeded_clauses: list[dict] | None = None
+    if settings.manual_path.exists():
+        try:
+            seeded_clauses = parse_manual_markdown(
+                settings.manual_path.read_text(encoding="utf-8"),
+                source_document=settings.manual_path.name,
+            )
+        except Exception as exc:
+            logger.warning("Failed to parse baseline manual for PolicyVersion snapshot: %s", exc)
+
     if db.query(PolicyVersion).count() == 0:
         default_params = PolicyParameters()
         db.add(
@@ -92,6 +133,9 @@ def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | Non
                 version_tag="v1.0.0",
                 effective_date="2025-04-01",
                 parameters_json=default_params.model_dump(mode="json"),
+                clauses_json=seeded_clauses,
+                status="ACTIVE",
+                vector_status="PENDING",
                 change_note="Initial authoritative policy parameters from indian_commercial_pc_manual.md",
                 updated_by="system@omni-risk.in",
                 is_active=True,
@@ -220,8 +264,19 @@ def run_startup_seeder(db: Session, vector_store: DualNamespaceVectorStore | Non
         try:
             md_text = settings.manual_path.read_text(encoding="utf-8")
             clauses = parse_manual_markdown(md_text, source_document=settings.manual_path.name)
-            stats["clauses_ingested"] = vs.ingest_clauses(clauses, reset=False)
-            logger.info("Ingested %d clauses into ChromaDB 'global_indian_pc_rules'.", stats["clauses_ingested"])
+            active_pv = (
+                db.query(PolicyVersion)
+                .filter(PolicyVersion.is_active.is_(True), PolicyVersion.status == "ACTIVE")
+                .first()
+            )
+            pv_tag = active_pv.version_tag if active_pv else "v1.0.0"
+            stats["clauses_ingested"] = vs.ingest_clauses(clauses, reset=False, policy_version=pv_tag)
+            if active_pv is not None:
+                if not active_pv.clauses_json:
+                    active_pv.clauses_json = clauses
+                active_pv.vector_status = "INDEXED"
+                db.commit()
+            logger.info("Ingested %d clauses into ChromaDB 'global_indian_pc_rules' (policy=%s).", stats["clauses_ingested"], pv_tag)
         except Exception as exc:
             logger.error(
                 "Startup ChromaDB manual ingestion failed (%s). "

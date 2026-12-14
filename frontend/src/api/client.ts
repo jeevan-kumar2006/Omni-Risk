@@ -13,6 +13,7 @@ import type {
   JsonProfileImportResponse,
   LeadStatus,
   MySubmissionsResponse,
+  PolicyParamSchemaResponse,
   PolicyVersionItem,
   PortfolioBreachItem,
   PortfolioConditionItem,
@@ -204,6 +205,7 @@ export const apiClient = {
 
   // Admin Guideline Governance
   listGuidelines: () => request<GuidelineClause[]>('/api/admin/guidelines'),
+  getGuidelineParamSchema: () => request<PolicyParamSchemaResponse>('/api/admin/guidelines/param-schema'),
   createGuidelineClause: (payload: {
     clause_id: string;
     title: string;

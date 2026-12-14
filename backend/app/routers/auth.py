@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -18,7 +18,7 @@ from app.schemas.auth import AvatarUpdateRequest, LoginRequest, TokenResponse, U
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 _RATE_LOCK = Lock()
-_FAILED_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+_FAILED_ATTEMPTS: OrderedDict[str, deque[float]] = OrderedDict()
 
 
 def reset_login_rate_limiter() -> None:
@@ -28,34 +28,77 @@ def reset_login_rate_limiter() -> None:
 
 
 def _client_key(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    """Resolve client IP safely; ignore X-Forwarded-For unless peer is an explicitly trusted proxy."""
+    settings = get_settings()
+    peer_ip = request.client.host if request.client else "unknown"
+    if settings.TRUST_PROXY_HEADERS and peer_ip in settings.trusted_proxy_ips_set:
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            candidate = forwarded.split(",")[0].strip()
+            if candidate:
+                return candidate
+    return peer_ip
 
 
-def _prune_and_check_rate_limit(key: str, max_attempts: int, window_seconds: int) -> None:
+def _prune_and_evict_locked(cutoff: float, max_buckets: int) -> None:
+    stale_keys: list[str] = []
+    for k, dq in _FAILED_ATTEMPTS.items():
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if not dq:
+            stale_keys.append(k)
+    for k in stale_keys:
+        _FAILED_ATTEMPTS.pop(k, None)
+    cap = max(1, max_buckets)
+    while len(_FAILED_ATTEMPTS) > cap:
+        _FAILED_ATTEMPTS.popitem(last=False)
+
+
+def _prune_and_check_rate_limit(
+    keys: str | list[str],
+    max_attempts: int,
+    window_seconds: int,
+    max_buckets: int = 5000,
+) -> None:
+    key_list = [keys] if isinstance(keys, str) else keys
     now = time.monotonic()
     cutoff = now - max(1, window_seconds)
     with _RATE_LOCK:
-        dq = _FAILED_ATTEMPTS[key]
-        while dq and dq[0] < cutoff:
-            dq.popleft()
-        if len(dq) >= max_attempts:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts. Please wait before retrying.",
-            )
+        _prune_and_evict_locked(cutoff, max_buckets)
+        for key in key_list:
+            dq = _FAILED_ATTEMPTS.get(key)
+            if dq is not None and len(dq) >= max_attempts:
+                _FAILED_ATTEMPTS.move_to_end(key)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts. Please wait before retrying.",
+                )
 
 
-def _record_failed_attempt(key: str) -> None:
+def _record_failed_attempt(
+    keys: str | list[str],
+    window_seconds: int = 300,
+    max_buckets: int = 5000,
+) -> None:
+    key_list = [keys] if isinstance(keys, str) else keys
+    now = time.monotonic()
+    cutoff = now - max(1, window_seconds)
     with _RATE_LOCK:
-        _FAILED_ATTEMPTS[key].append(time.monotonic())
+        _prune_and_evict_locked(cutoff, max_buckets)
+        cap = max(1, max_buckets)
+        for key in key_list:
+            if key not in _FAILED_ATTEMPTS and len(_FAILED_ATTEMPTS) >= cap:
+                _FAILED_ATTEMPTS.popitem(last=False)
+            dq = _FAILED_ATTEMPTS.setdefault(key, deque())
+            dq.append(now)
+            _FAILED_ATTEMPTS.move_to_end(key)
 
 
-def _clear_attempts(key: str) -> None:
+def _clear_attempts(keys: str | list[str]) -> None:
+    key_list = [keys] if isinstance(keys, str) else keys
     with _RATE_LOCK:
-        _FAILED_ATTEMPTS.pop(key, None)
+        for key in key_list:
+            _FAILED_ATTEMPTS.pop(key, None)
 
 
 def _to_user_response(db: Session, user: User) -> UserResponse:
@@ -81,17 +124,22 @@ def _to_user_response(db: Session, user: User) -> UserResponse:
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
     settings = get_settings()
-    rate_key = _client_key(request)
+    email_norm = payload.email.strip().lower()
+    rate_keys = [f"ip:{_client_key(request)}", f"acct:{email_norm}"]
     _prune_and_check_rate_limit(
-        rate_key,
+        rate_keys,
         max_attempts=settings.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
         window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        max_buckets=settings.AUTH_RATE_LIMIT_MAX_BUCKETS,
     )
 
-    email_norm = payload.email.strip().lower()
     user = db.query(User).filter(User.email == email_norm).first()
     if user is None or not verify_password(payload.password, user.hashed_password):
-        _record_failed_attempt(rate_key)
+        _record_failed_attempt(
+            rate_keys,
+            window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+            max_buckets=settings.AUTH_RATE_LIMIT_MAX_BUCKETS,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -103,7 +151,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             detail="Your account access has been revoked by an administrator.",
         )
 
-    _clear_attempts(rate_key)
+    _clear_attempts(rate_keys)
     token = create_access_token(user)
     return TokenResponse(access_token=token, user=_to_user_response(db, user))
 
