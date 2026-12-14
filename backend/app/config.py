@@ -1,5 +1,6 @@
 """Application configuration anchored to repository root."""
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -84,8 +86,12 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins_list(self) -> list[str]:
-        origins = [o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
-        return origins or ["http://localhost:5173"]
+        origins = [
+            o.strip().rstrip("/")
+            for o in self.ALLOWED_ORIGINS.split(",")
+            if o.strip() and o.strip() != "*"
+        ]
+        return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     @property
     def trusted_proxy_ips_set(self) -> set[str]:
@@ -133,8 +139,6 @@ class Settings(BaseSettings):
 
     def validate_security_config(self) -> None:
         """Fail fast in production when insecure defaults or bundled demo credentials are enabled."""
-        if self.ENVIRONMENT != "production":
-            return
         weak_secrets = {
             "",
             "dev-omni-risk-secret-change-in-production-32bytes",
@@ -143,9 +147,23 @@ class Settings(BaseSettings):
             "secret",
         }
         secret = (self.JWT_SECRET_KEY or "").strip()
-        if len(secret) < 32 or secret in weak_secrets:
+        is_weak_secret = len(secret) < 32 or secret in weak_secrets
+        if self.ENVIRONMENT != "production":
+            if is_weak_secret:
+                logger.warning(
+                    "SECURITY WARNING: Using default/weak JWT_SECRET_KEY in %s mode. "
+                    "Rotate JWT_SECRET_KEY to a random >=32-char value before deploying to production.",
+                    self.ENVIRONMENT,
+                )
+            return
+        if is_weak_secret:
             raise RuntimeError(
                 "SECURITY ERROR: Production startup blocked — JWT_SECRET_KEY must be a non-default secret >= 32 characters."
+            )
+        raw_origins = [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        if "*" in raw_origins:
+            raise RuntimeError(
+                "SECURITY ERROR: Production startup blocked — wildcard '*' is forbidden in ALLOWED_ORIGINS when allow_credentials=True."
             )
         if self.ENABLE_DEMO_SEED and (
             self.ADMIN_PASSWORD == "Admin@OmniRisk2026"

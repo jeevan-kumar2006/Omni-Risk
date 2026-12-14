@@ -287,7 +287,10 @@ export const apiClient = {
   getUnderwriterActivity: (userId: string) =>
     request<UnderwriterActivity>(`/api/admin/users/${userId}/activity`),
   listAdminWallets: () => request<UnderwriterWallet[]>('/api/admin/wallets'),
-  deductUnderwriterWallet: (userId: string, payload: { amount_inr: number; reason: string }) =>
+  deductUnderwriterWallet: (
+    userId: string,
+    payload: { amount_inr: number; reason: string; submission_id: string }
+  ) =>
     request<UnderwriterWallet>(`/api/admin/wallets/${userId}/deduct`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -383,7 +386,12 @@ export const apiClient = {
   listAdminSubmissions: () => request<UnderwriterSubmission[]>('/api/admin/submissions'),
   reviewAdminSubmission: (
     submissionId: string,
-    payload: { status: 'ADMIN_APPROVED' | 'ADMIN_RETURNED'; admin_notes: string }
+    payload: {
+      status: 'ADMIN_APPROVED' | 'ADMIN_RETURNED';
+      admin_notes: string;
+      deduct_commission?: boolean;
+      deduction_amount_inr?: number;
+    }
   ) =>
     request<UnderwriterSubmission>(`/api/admin/submissions/${submissionId}`, {
       method: 'PATCH',

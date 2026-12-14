@@ -36,7 +36,10 @@ export async function compressImageToAvatarDataUrl(file: File): Promise<string> 
         const sx = (img.width - minDim) / 2;
         const sy = (img.height - minDim) / 2;
         ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
-        const out = canvas.toDataURL('image/jpeg', 0.85);
+        let out = canvas.toDataURL('image/jpeg', 0.8);
+        if (out.length > 150 * 1024) {
+          out = canvas.toDataURL('image/jpeg', 0.65);
+        }
         resolve(out);
       };
       img.src = src;

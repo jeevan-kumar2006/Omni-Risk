@@ -346,19 +346,19 @@ def test_support_caps_wallet_deductions_and_avatar_persistence(isolated_env):
         )
         assert r_after.status_code == 201
 
-        # 3. Wallet deduction + underwriter wallet view + activity + admin profile stats
+        # 3. Standalone wallet deduction without returned submission is blocked (400)
         r_deduct = client.post(
             f"/api/admin/wallets/{u_id}/deduct",
             headers=a_headers,
             json={"amount_inr": 250, "reason": "Returned unverified Fire NOC file twice"},
         )
-        assert r_deduct.status_code == 200
-        assert r_deduct.json()["wallet_balance_inr"] == -250.0
+        assert r_deduct.status_code == 400
+        assert "ADMIN_RETURNED" in r_deduct.json()["detail"]
 
         r_my_w = client.get("/api/clients/wallet/me", headers=u_headers)
         assert r_my_w.status_code == 200
-        assert r_my_w.json()["wallet_balance_inr"] == -250.0
-        assert len(r_my_w.json()["transactions"]) == 1
+        assert r_my_w.json()["wallet_balance_inr"] == 0
+        assert len(r_my_w.json()["transactions"]) == 0
 
         r_act = client.get(f"/api/admin/users/{u_id}/activity", headers=a_headers)
         assert r_act.status_code == 200
@@ -368,7 +368,11 @@ def test_support_caps_wallet_deductions_and_avatar_persistence(isolated_env):
         assert r_stats.status_code == 200
         assert "clients_created_assigned" in r_stats.json()
 
-        # 4. Avatar persistence across PATCH /me/avatar -> GET /me -> POST /login
+        # 4. Avatar persistence across PATCH /me/avatar -> GET /me -> POST /login + 150 KB cap (413)
+        oversized_avatar = "data:image/jpeg;base64," + ("A" * (160 * 1024))
+        r_av_big = client.patch("/api/auth/me/avatar", headers=u_headers, json={"avatar_url": oversized_avatar})
+        assert r_av_big.status_code == 413
+
         sample_avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
         r_av = client.patch("/api/auth/me/avatar", headers=u_headers, json={"avatar_url": sample_avatar})
         assert r_av.status_code == 200

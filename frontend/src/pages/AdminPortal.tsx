@@ -703,6 +703,7 @@ export function AdminPortal() {
           {section === 'submissions' && (
             <AdminSubmissionsPage
               submissions={submissions}
+              wallets={wallets}
               onRefresh={loadData}
               onError={(m) => {
                 setStatusMsg(null);

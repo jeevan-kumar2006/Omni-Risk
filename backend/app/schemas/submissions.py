@@ -24,6 +24,8 @@ class SubmissionCreateRequest(BaseModel):
 class SubmissionReviewRequest(BaseModel):
     status: Literal["ADMIN_APPROVED", "ADMIN_RETURNED"]
     admin_notes: str = Field(default="", max_length=2000)
+    deduct_commission: bool = False
+    deduction_amount_inr: int = Field(default=0, ge=0, le=500000)
 
 
 class UnderwriterSubmissionOut(BaseModel):
@@ -77,6 +79,7 @@ class UnderwriterWalletOut(BaseModel):
 class WalletDeductionRequest(BaseModel):
     amount_inr: int = Field(..., ge=1, le=500000)
     reason: str = Field(..., min_length=5, max_length=1000)
+    submission_id: str | None = Field(default=None, max_length=36)
 
 
 class ReturnedItemOut(BaseModel):

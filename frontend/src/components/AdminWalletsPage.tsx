@@ -1,62 +1,15 @@
-import React, { useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  IndianRupee,
-  Wallet,
-  X,
-} from 'lucide-react';
-import { apiClient } from '../api/client';
+import React from 'react';
+import { AlertTriangle, ShieldCheck, Wallet } from 'lucide-react';
 import type { UnderwriterWallet } from '../types/omniRisk';
 
 interface AdminWalletsPageProps {
   wallets: UnderwriterWallet[];
-  onRefresh: () => Promise<void>;
-  onError: (msg: string) => void;
-  onSuccess: (msg: string) => void;
+  onRefresh?: () => Promise<void>;
+  onError?: (msg: string) => void;
+  onSuccess?: (msg: string) => void;
 }
 
-export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
-  wallets,
-  onRefresh,
-  onError,
-  onSuccess,
-}) => {
-  const [deductTarget, setDeductTarget] = useState<UnderwriterWallet | null>(null);
-  const [amountInr, setAmountInr] = useState('');
-  const [reason, setReason] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleDeduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!deductTarget) return;
-    const amt = Number(amountInr);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      onError('Enter a valid positive INR amount to deduct.');
-      return;
-    }
-    if (reason.trim().length < 5) {
-      onError('Enter a clear deduction reason (at least 5 characters).');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await apiClient.deductUnderwriterWallet(deductTarget.user_id, {
-        amount_inr: amt,
-        reason: reason.trim(),
-      });
-      setDeductTarget(null);
-      setAmountInr('');
-      setReason('');
-      await onRefresh();
-      onSuccess(`Recorded ₹${amt.toLocaleString('en-IN')} deduction for ${deductTarget.full_name}.`);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to deduct commission.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
+export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({ wallets }) => {
   return (
     <div className="space-y-6 animate-fadeIn">
       <div>
@@ -65,8 +18,17 @@ export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
         </p>
         <h1 className="text-2xl font-bold text-[#F4F4F6] tracking-tight">Underwriter Wallets</h1>
         <p className="text-xs text-[#9E9EA8] mt-1">
-          Monitor every underwriter's verified file count, returned-for-recheck ratio, monthly balance, and enforce commission deductions for workflow misuse.
+          Read-only view of underwriter verified file counts, returned-for-rework ratios, live payout balances, and full commission ledger history.
         </p>
+      </div>
+
+      {/* Policy Notice */}
+      <div className="flex items-start gap-2.5 rounded-xl border border-[#232329] bg-[#111114] px-4 py-3 text-xs text-[#9E9EA8]">
+        <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+        <span>
+          Standalone deductions are disabled. Commission deductions can only be applied when returning a file for rework inside{' '}
+          <span className="font-semibold text-[#F4F4F6]">Submissions &amp; Rechecks</span>, and are strictly capped at each underwriter's available balance (never below ₹0).
+        </span>
       </div>
 
       {/* Wallets Overview Table */}
@@ -78,9 +40,10 @@ export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
                 <th className="px-4 py-3">Underwriter</th>
                 <th className="px-4 py-3">Designation</th>
                 <th className="px-4 py-3">Verified Files</th>
-                <th className="px-4 py-3">Returned / Misuse</th>
-                <th className="px-4 py-3">Wallet Balance</th>
-                <th className="px-4 py-3 text-right">Action</th>
+                <th className="px-4 py-3">Returned / Rework</th>
+                <th className="px-4 py-3">Total Credited</th>
+                <th className="px-4 py-3">Total Deducted</th>
+                <th className="px-4 py-3 text-right">Available Balance</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232329]">
@@ -109,28 +72,20 @@ export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
                       {w.returned_count}
                     </span>
                   </td>
-                  <td className="px-4 py-3 font-mono font-bold text-[#F4F4F6]">
-                    ₹{w.wallet_balance_inr.toLocaleString('en-IN')}
+                  <td className="px-4 py-3 font-mono text-emerald-400">
+                    +₹{(w.total_credited_inr ?? 0).toLocaleString('en-IN')}
                   </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeductTarget(w);
-                        setAmountInr('');
-                        setReason('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#E84C3D]/40 bg-[#E84C3D]/10 px-3 py-1.5 text-[11px] font-semibold text-[#E84C3D] hover:bg-[#E84C3D]/20"
-                    >
-                      <ArrowDownRight className="h-3.5 w-3.5" />
-                      Deduct Commission
-                    </button>
+                  <td className="px-4 py-3 font-mono text-rose-400">
+                    -₹{(w.total_deducted_inr ?? 0).toLocaleString('en-IN')}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono font-bold text-[#F4F4F6]">
+                    ₹{Math.max(0, w.wallet_balance_inr).toLocaleString('en-IN')}
                   </td>
                 </tr>
               ))}
               {wallets.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-xs text-[#7C7C88]">
+                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-[#7C7C88]">
                     No active underwriters found.
                   </td>
                 </tr>
@@ -140,16 +95,16 @@ export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
         </div>
       </div>
 
-      {/* Recent Deduction / Ledger Entries */}
+      {/* Recent Commission & Ledger Events */}
       <div className="rounded-xl border border-[#232329] bg-[#141418] p-5 space-y-3">
         <div className="flex items-center gap-2">
           <Wallet className="h-4 w-4 text-[#E84C3D]" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#F4F4F6]">
-            Recent Commission Deductions & Ledger Events
+            Recent Commission Credits &amp; Rework Deductions
           </h2>
         </div>
         {wallets.every((w) => w.transactions.length === 0) ? (
-          <p className="text-xs text-[#7C7C88]">No commission deductions recorded yet.</p>
+          <p className="text-xs text-[#7C7C88]">No wallet transactions recorded yet.</p>
         ) : (
           <div className="space-y-2">
             {wallets
@@ -187,78 +142,6 @@ export const AdminWalletsPage: React.FC<AdminWalletsPageProps> = ({
           </div>
         )}
       </div>
-
-      {/* Deduct Modal */}
-      {deductTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#232329] bg-[#141418] p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-base font-bold text-[#F4F4F6]">Deduct Underwriter Commission</h3>
-                <p className="text-xs text-[#9E9EA8] mt-0.5">
-                  {deductTarget.full_name} ({deductTarget.email})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeductTarget(null)}
-                className="text-[#7C7C88] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleDeduct} className="space-y-4">
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#9E9EA8] mb-1.5">
-                  Deduction Amount (INR)
-                </label>
-                <div className="relative">
-                  <IndianRupee className="h-3.5 w-3.5 text-[#7C7C88] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    value={amountInr}
-                    onChange={(e) => setAmountInr(e.target.value)}
-                    placeholder="500"
-                    className="w-full rounded-lg border border-[#232329] bg-[#0B0B0D] pl-9 pr-3 py-2 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#9E9EA8] mb-1.5">
-                  Audit Reason (Shown to Underwriter)
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="e.g., Repeated unverified Fire NOC skips returned for recheck on File ID #..."
-                  className="w-full rounded-lg border border-[#232329] bg-[#0B0B0D] px-3 py-2 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setDeductTarget(null)}
-                  className="rounded-lg border border-[#232329] px-3.5 py-2 text-xs text-[#9E9EA8] hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="rounded-lg bg-[#E84C3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d64133] disabled:opacity-50"
-                >
-                  {submitting ? 'Applying...' : 'Confirm Deduction'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

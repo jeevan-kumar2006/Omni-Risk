@@ -726,14 +726,47 @@ def deduct_underwriter_wallet(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Underwriter not found.")
 
+    if not payload.submission_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Standalone deductions are not permitted. Provide a submission_id in ADMIN_RETURNED status.",
+        )
+
+    sub = (
+        db.query(UnderwriterSubmission)
+        .filter(
+            UnderwriterSubmission.id == payload.submission_id,
+            UnderwriterSubmission.underwriter_id == user.id,
+        )
+        .first()
+    )
+    if sub is None or sub.status != "ADMIN_RETURNED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Commission deductions require a valid submission in ADMIN_RETURNED status for this underwriter.",
+        )
+
+    existing_ledger = db.query(WalletLedger).filter(WalletLedger.user_id == user.id).all()
+    current_credited = sum(int(t.amount_inr) for t in existing_ledger if t.transaction_type == "CREDIT")
+    current_deducted = sum(int(t.amount_inr) for t in existing_ledger if t.transaction_type == "DEDUCTION")
+    current_balance = max(0, current_credited - current_deducted)
+    if payload.amount_inr <= 0 or payload.amount_inr > current_balance:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Deduction amount (₹{payload.amount_inr:,}) exceeds available wallet balance "
+                f"(₹{current_balance:,}). Wallet balance cannot go below ₹0."
+            ),
+        )
+
     entry = WalletLedger(
         user_id=user.id,
         transaction_type="DEDUCTION",
         amount_inr=payload.amount_inr,
-        reason=payload.reason.strip(),
+        reason=f"[Rework #{sub.id[:8]}] {payload.reason.strip()}",
         created_by=admin.email,
     )
-    user.wallet_balance_inr = int(getattr(user, "wallet_balance_inr", 0) or 0) - int(payload.amount_inr)
+    user.wallet_balance_inr = current_balance - int(payload.amount_inr)
     db.add(entry)
     db.commit()
     db.refresh(user)
@@ -1069,15 +1102,58 @@ def review_admin_submission(
     sub = db.query(UnderwriterSubmission).filter(UnderwriterSubmission.id == submission_id).first()
     if sub is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+
+    uw = db.query(User).filter(User.id == sub.underwriter_id).first()
+    admin_note_clean = payload.admin_notes.strip()
+
+    if payload.deduct_commission:
+        if payload.status != "ADMIN_RETURNED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Commission deductions are only permitted when returning a submission for rework (ADMIN_RETURNED).",
+            )
+        if payload.deduction_amount_inr <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Deduction amount must be greater than ₹0.",
+            )
+        existing_ledger = db.query(WalletLedger).filter(WalletLedger.user_id == sub.underwriter_id).all()
+        current_credited = sum(int(t.amount_inr) for t in existing_ledger if t.transaction_type == "CREDIT")
+        current_deducted = sum(int(t.amount_inr) for t in existing_ledger if t.transaction_type == "DEDUCTION")
+        current_balance = max(0, current_credited - current_deducted)
+        if payload.deduction_amount_inr > current_balance:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Deduction amount (₹{payload.deduction_amount_inr:,}) exceeds underwriter's available wallet balance "
+                    f"(₹{current_balance:,}). Wallet balance cannot go below ₹0."
+                ),
+            )
+        deduction_reason = (
+            f"Rework deduction (Submission #{sub.id[:8]}): {admin_note_clean or 'Returned for rework'}"
+        )
+        db.add(
+            WalletLedger(
+                user_id=sub.underwriter_id,
+                transaction_type="DEDUCTION",
+                amount_inr=int(payload.deduction_amount_inr),
+                reason=deduction_reason,
+                created_by=admin.email,
+            )
+        )
+        if uw is not None:
+            uw.wallet_balance_inr = current_balance - int(payload.deduction_amount_inr)
+
     sub.status = payload.status
-    sub.admin_notes = payload.admin_notes.strip() or None
+    sub.admin_notes = admin_note_clean or None
     sub.reviewed_by = admin.email
     sub.reviewed_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(sub)
 
     client = db.query(Client).filter(Client.id == sub.client_id).first()
-    uw = db.query(User).filter(User.id == sub.underwriter_id).first()
+    if uw is None:
+        uw = db.query(User).filter(User.id == sub.underwriter_id).first()
     audit = (
         db.query(AssessmentAudit).filter(AssessmentAudit.id == sub.assessment_id).first()
         if sub.assessment_id

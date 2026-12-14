@@ -3,14 +3,17 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
+  IndianRupee,
   RotateCcw,
   Search,
+  X,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
-import type { UnderwriterSubmission } from '../types/omniRisk';
+import type { UnderwriterSubmission, UnderwriterWallet } from '../types/omniRisk';
 
 interface AdminSubmissionsPageProps {
   submissions: UnderwriterSubmission[];
+  wallets: UnderwriterWallet[];
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
   onSuccess: (msg: string) => void;
@@ -18,6 +21,7 @@ interface AdminSubmissionsPageProps {
 
 export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
   submissions,
+  wallets,
   onRefresh,
   onError,
   onSuccess,
@@ -26,6 +30,20 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUBMITTED' | 'ADMIN_APPROVED' | 'ADMIN_RETURNED'>('ALL');
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Return-for-Rework modal state
+  const [reworkTarget, setReworkTarget] = useState<UnderwriterSubmission | null>(null);
+  const [reworkNotes, setReworkNotes] = useState('');
+  const [deductCommission, setDeductCommission] = useState(false);
+  const [deductionAmount, setDeductionAmount] = useState('1000');
+
+  const walletBalanceByUw = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const w of wallets) {
+      map.set(w.user_id, Math.max(0, Number(w.wallet_balance_inr || 0)));
+    }
+    return map;
+  }, [wallets]);
 
   const recheckSummary = useMemo(() => {
     const map = new Map<string, { name: string; email: string; returned: number; total: number }>();
@@ -61,33 +79,79 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
     });
   }, [submissions, search, statusFilter]);
 
-  const handleReview = async (
-    sub: UnderwriterSubmission,
-    nextStatus: 'ADMIN_APPROVED' | 'ADMIN_RETURNED'
-  ) => {
+  const handleApprove = async (sub: UnderwriterSubmission) => {
     const note = (notesById[sub.id] ?? '').trim();
-    if (nextStatus === 'ADMIN_RETURNED' && !note) {
-      onError('Enter an Admin reason/note before returning a file for recheck.');
-      return;
-    }
     setBusyId(sub.id);
     try {
       await apiClient.reviewAdminSubmission(sub.id, {
-        status: nextStatus,
-        admin_notes: note || (nextStatus === 'ADMIN_APPROVED' ? 'Approved by Admin' : ''),
+        status: 'ADMIN_APPROVED',
+        admin_notes: note || 'Approved by Admin',
       });
       await onRefresh();
-      onSuccess(
-        nextStatus === 'ADMIN_APPROVED'
-          ? `Approved submission for ${sub.client_name}.`
-          : `Returned ${sub.client_name} (${sub.file_id || sub.client_id}) for underwriter recheck.`
-      );
+      onSuccess(`Approved submission for ${sub.client_name}.`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to review submission.');
+      onError(err instanceof Error ? err.message : 'Failed to approve submission.');
     } finally {
       setBusyId(null);
     }
   };
+
+  const openReworkModal = (sub: UnderwriterSubmission) => {
+    const avail = walletBalanceByUw.get(sub.underwriter_id) ?? 0;
+    setReworkTarget(sub);
+    setReworkNotes((notesById[sub.id] ?? '').trim());
+    setDeductCommission(false);
+    setDeductionAmount(String(Math.min(1000, avail)));
+  };
+
+  const handleConfirmRework = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reworkTarget) return;
+    const trimmedNotes = reworkNotes.trim();
+    if (!trimmedNotes) {
+      onError('Rework remarks are required before returning a file.');
+      return;
+    }
+    const avail = walletBalanceByUw.get(reworkTarget.underwriter_id) ?? 0;
+    const parsedAmt = Math.floor(Number(deductionAmount));
+    if (deductCommission) {
+      if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+        onError('Enter a positive deduction amount.');
+        return;
+      }
+      if (parsedAmt > avail) {
+        onError(`Deduction cannot exceed underwriter's available balance (₹${avail.toLocaleString('en-IN')}).`);
+        return;
+      }
+    }
+
+    setBusyId(reworkTarget.id);
+    try {
+      await apiClient.reviewAdminSubmission(reworkTarget.id, {
+        status: 'ADMIN_RETURNED',
+        admin_notes: trimmedNotes,
+        deduct_commission: deductCommission,
+        deduction_amount_inr: deductCommission ? parsedAmt : 0,
+      });
+      const targetName = reworkTarget.client_name;
+      const targetFile = reworkTarget.file_id || reworkTarget.client_id;
+      setReworkTarget(null);
+      setReworkNotes('');
+      setDeductCommission(false);
+      await onRefresh();
+      onSuccess(
+        deductCommission
+          ? `Returned ${targetName} (${targetFile}) for rework and deducted ₹${parsedAmt.toLocaleString('en-IN')}.`
+          : `Returned ${targetName} (${targetFile}) for underwriter rework.`
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed to return submission for rework.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reworkAvailableBalance = reworkTarget ? walletBalanceByUw.get(reworkTarget.underwriter_id) ?? 0 : 0;
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -95,9 +159,9 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#E84C3D] mb-1">
           QUALITY CONTROL
         </p>
-        <h1 className="text-2xl font-bold text-[#F4F4F6] tracking-tight">Submissions & Rechecks</h1>
+        <h1 className="text-2xl font-bold text-[#F4F4F6] tracking-tight">Submissions &amp; Rechecks</h1>
         <p className="text-xs text-[#9E9EA8] mt-1">
-          Approve underwriter files or return them for recheck. Every return is logged per underwriter for misuse and quality audits.
+          Approve underwriter files or return them for rework. Optional commission deductions can only be applied during a rework return (capped at available wallet balance).
         </p>
       </div>
 
@@ -106,7 +170,7 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
         <div className="flex items-center gap-2 mb-3">
           <RotateCcw className="h-4 w-4 text-amber-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#F4F4F6]">
-            Returned-for-Recheck Misuse & Error Log by Underwriter
+            Returned-for-Recheck Misuse &amp; Error Log by Underwriter
           </h2>
         </div>
         {recheckSummary.length === 0 ? (
@@ -242,13 +306,13 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
                 type="text"
                 value={notesById[sub.id] ?? ''}
                 onChange={(e) => setNotesById((prev) => ({ ...prev, [sub.id]: e.target.value }))}
-                placeholder="Admin review notes (required when returning for recheck)..."
+                placeholder="Optional approval note..."
                 className="flex-1 min-w-[220px] rounded-lg border border-[#232329] bg-[#0B0B0D] px-3 py-1.5 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
               />
               <button
                 type="button"
                 disabled={busyId === sub.id}
-                onClick={() => handleReview(sub, 'ADMIN_APPROVED')}
+                onClick={() => handleApprove(sub)}
                 className="rounded-lg bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
                 Approve
@@ -256,10 +320,10 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
               <button
                 type="button"
                 disabled={busyId === sub.id}
-                onClick={() => handleReview(sub, 'ADMIN_RETURNED')}
+                onClick={() => openReworkModal(sub)}
                 className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
               >
-                Return for Recheck
+                Return for Rework
               </button>
             </div>
           </div>
@@ -270,6 +334,111 @@ export const AdminSubmissionsPage: React.FC<AdminSubmissionsPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Return for Rework Modal (with Optional Non-Negative Commission Deduction) */}
+      {reworkTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#232329] bg-[#141418] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-[#F4F4F6]">Return File for Rework</h3>
+                <p className="text-xs text-[#9E9EA8] mt-0.5">
+                  {reworkTarget.client_name} · {reworkTarget.underwriter_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReworkTarget(null)}
+                className="text-[#7C7C88] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmRework} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#9E9EA8] mb-1.5">
+                  Rework Remarks (Required)
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reworkNotes}
+                  onChange={(e) => setReworkNotes(e.target.value)}
+                  placeholder="Specify what needs correction before resubmission..."
+                  className="w-full rounded-lg border border-[#232329] bg-[#0B0B0D] px-3 py-2 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-xl border border-[#232329] bg-[#0B0B0D] p-3.5 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={deductCommission}
+                    disabled={reworkAvailableBalance <= 0}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setDeductCommission(checked);
+                      if (checked) {
+                        setDeductionAmount(String(Math.min(1000, reworkAvailableBalance)));
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-[#3A3A44] bg-[#141418] accent-[#E84C3D]"
+                  />
+                  <div className="text-xs">
+                    <div className="font-semibold text-[#F4F4F6]">Deduct commission for this rework?</div>
+                    <div className="text-[11px] text-[#7C7C88] mt-0.5">
+                      Available wallet balance:{' '}
+                      <span className="font-mono font-semibold text-[#F4F4F6]">
+                        ₹{reworkAvailableBalance.toLocaleString('en-IN')}
+                      </span>
+                      {reworkAvailableBalance <= 0 && ' (no balance available to deduct)'}
+                    </div>
+                  </div>
+                </label>
+
+                {deductCommission && reworkAvailableBalance > 0 && (
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#9E9EA8] mb-1">
+                      Deduction Amount (INR, max ₹{reworkAvailableBalance.toLocaleString('en-IN')})
+                    </label>
+                    <div className="relative">
+                      <IndianRupee className="h-3.5 w-3.5 text-[#7C7C88] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="number"
+                        min={1}
+                        max={reworkAvailableBalance}
+                        step={1}
+                        required
+                        value={deductionAmount}
+                        onChange={(e) => setDeductionAmount(e.target.value)}
+                        className="w-full rounded-lg border border-[#232329] bg-[#141418] pl-9 pr-3 py-2 text-xs text-[#F4F4F6] focus:border-[#E84C3D] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReworkTarget(null)}
+                  className="rounded-lg border border-[#232329] px-3.5 py-2 text-xs text-[#9E9EA8] hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyId === reworkTarget.id}
+                  className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                >
+                  {busyId === reworkTarget.id ? 'Returning...' : 'Confirm Return for Rework'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

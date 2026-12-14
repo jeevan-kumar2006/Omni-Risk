@@ -287,13 +287,65 @@ def test_flat_1000_commission_dedup_rework_queue_and_admin_profile_stats(tmp_pat
     assert len(adm_wallets.json()) == 1
     assert adm_wallets.json()[0]["wallet_balance_inr"] == 1000
 
-    # Admin returns submission for recheck -> appears in Underwriter Rework Queue
+    # Deduction blocked when status is ADMIN_APPROVED (400)
+    bad_approve_deduct = client.patch(
+        f"/api/admin/submissions/{sub1_id}",
+        headers=admin_headers,
+        json={
+            "status": "ADMIN_APPROVED",
+            "admin_notes": "Should fail deduction on approval",
+            "deduct_commission": True,
+            "deduction_amount_inr": 200,
+        },
+    )
+    assert bad_approve_deduct.status_code == 400
+
+    # Deduction blocked when amount exceeds available wallet balance (1000) -> 400 (never negative)
+    bad_over_deduct = client.patch(
+        f"/api/admin/submissions/{sub1_id}",
+        headers=admin_headers,
+        json={
+            "status": "ADMIN_RETURNED",
+            "admin_notes": "Over-deduction test",
+            "deduct_commission": True,
+            "deduction_amount_inr": 1500,
+        },
+    )
+    assert bad_over_deduct.status_code == 400
+
+    # Admin returns submission for rework with valid non-negative deduction (400 <= 1000 -> balance 600)
     ret = client.patch(
         f"/api/admin/submissions/{sub1_id}",
         headers=admin_headers,
-        json={"status": "ADMIN_RETURNED", "admin_notes": "Upload latest CEA electrical audit certificate."},
+        json={
+            "status": "ADMIN_RETURNED",
+            "admin_notes": "Upload latest CEA electrical audit certificate.",
+            "deduct_commission": True,
+            "deduction_amount_inr": 400,
+        },
     )
     assert ret.status_code == 200
+
+    w_after = client.get("/api/clients/wallet/me", headers=uw_headers)
+    assert w_after.status_code == 200
+    assert w_after.json()["wallet_balance_inr"] == 600
+    assert w_after.json()["total_deducted_inr"] == 400
+
+    # Attempting standalone or excess deduction via /wallets/{id}/deduct is blocked (400)
+    uw_id = adm_wallets.json()[0]["user_id"]
+    bad_standalone = client.post(
+        f"/api/admin/wallets/{uw_id}/deduct",
+        headers=admin_headers,
+        json={"amount_inr": 100, "reason": "No submission id"},
+    )
+    assert bad_standalone.status_code == 400
+
+    bad_excess_with_sub = client.post(
+        f"/api/admin/wallets/{uw_id}/deduct",
+        headers=admin_headers,
+        json={"amount_inr": 700, "reason": "Exceeds remaining 600 balance", "submission_id": sub1_id},
+    )
+    assert bad_excess_with_sub.status_code == 400
 
     rework = client.get("/api/clients/rework", headers=uw_headers)
     assert rework.status_code == 200

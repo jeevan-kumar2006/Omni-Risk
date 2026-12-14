@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
+from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.security import require_admin
+from app.config import get_settings
 from app.database import get_db
 from app.models import Client, ClientLead, ClientStepData, User, _generate_file_id
 from app.schemas.leads import (
@@ -22,24 +24,57 @@ from app.schemas.leads import (
 
 router = APIRouter(tags=["Incoming Client Leads"])
 
-# Lightweight in-memory rate limiter for public lead submissions (15 per 60s per IP)
+# Lightweight thread-safe in-memory rate limiter for public lead submissions (15 per 60s per IP)
 _LEAD_RATE_WINDOW_SEC = 60.0
 _LEAD_RATE_MAX_REQUESTS = 15
-_lead_hits: dict[str, deque[float]] = defaultdict(deque)
+_LEAD_RATE_MAX_BUCKETS = 5000
+_LEAD_RATE_LOCK = Lock()
+_lead_hits: OrderedDict[str, deque[float]] = OrderedDict()
+
+
+def _extract_client_ip(request: Request) -> str:
+    settings = get_settings()
+    peer_ip = (request.client.host if request.client else "unknown") or "unknown"
+    if settings.TRUST_PROXY_HEADERS and peer_ip in settings.trusted_proxy_ips_set:
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            first_hop = forwarded.split(",")[0].strip()
+            if first_hop:
+                return first_hop
+    return peer_ip
 
 
 def _check_public_rate_limit(request: Request) -> None:
-    ip = (request.client.host if request.client else "unknown") or "unknown"
+    ip = _extract_client_ip(request)
     now = time.monotonic()
-    bucket = _lead_hits[ip]
-    while bucket and (now - bucket[0]) > _LEAD_RATE_WINDOW_SEC:
-        bucket.popleft()
-    if len(bucket) >= _LEAD_RATE_MAX_REQUESTS:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many inquiries submitted from this network. Please wait a minute and try again.",
-        )
-    bucket.append(now)
+    cutoff = now - _LEAD_RATE_WINDOW_SEC
+    with _LEAD_RATE_LOCK:
+        stale_ips: list[str] = []
+        for k, dq in _lead_hits.items():
+            while dq and dq[0] < cutoff:
+                dq.popleft()
+            if not dq:
+                stale_ips.append(k)
+        for k in stale_ips:
+            _lead_hits.pop(k, None)
+        while len(_lead_hits) > _LEAD_RATE_MAX_BUCKETS:
+            _lead_hits.popitem(last=False)
+
+        bucket = _lead_hits.get(ip)
+        if bucket is None:
+            if len(_lead_hits) >= _LEAD_RATE_MAX_BUCKETS:
+                _lead_hits.popitem(last=False)
+            bucket = deque()
+            _lead_hits[ip] = bucket
+        else:
+            _lead_hits.move_to_end(ip)
+
+        if len(bucket) >= _LEAD_RATE_MAX_REQUESTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many inquiries submitted from this network. Please wait a minute and try again.",
+            )
+        bucket.append(now)
 
 
 def _generate_unique_file_id(db: Session) -> str:

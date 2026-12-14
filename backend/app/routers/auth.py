@@ -164,12 +164,20 @@ def read_current_user(
     return _to_user_response(db, current_user)
 
 
+_MAX_AVATAR_BYTES = 150 * 1024  # 150 KB strict base64 payload cap
+
+
 @router.patch("/me/avatar", response_model=UserResponse)
 def update_my_avatar(
     payload: AvatarUpdateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserResponse:
+    if payload.avatar_url and len(payload.avatar_url.encode("utf-8")) > _MAX_AVATAR_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Avatar image payload exceeds the 150 KB maximum limit. Please upload a smaller image.",
+        )
     current_user.avatar_url = payload.avatar_url
     db.add(current_user)
     db.commit()
