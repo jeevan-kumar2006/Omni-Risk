@@ -562,7 +562,7 @@ def get_my_wallet(
     )
     total_credited = sum(int(t.amount_inr) for t in all_txns if t.transaction_type == "CREDIT")
     total_deducted = sum(int(t.amount_inr) for t in all_txns if t.transaction_type == "DEDUCTION")
-    live_balance = total_credited - total_deducted
+    live_balance = max(0, total_credited - total_deducted)
     if int(getattr(current_user, "wallet_balance_inr", 0) or 0) != live_balance:
         current_user.wallet_balance_inr = live_balance
         db.commit()

@@ -682,7 +682,7 @@ def list_underwriter_wallets(
         u_ledger = ledger_by_user.get(u.id, [])
         total_credited = sum(int(t.amount_inr) for t in u_ledger if t.transaction_type == "CREDIT")
         total_deducted = sum(int(t.amount_inr) for t in u_ledger if t.transaction_type == "DEDUCTION")
-        live_balance = total_credited - total_deducted
+        live_balance = max(0, total_credited - total_deducted)
         out.append(
             UnderwriterWalletOut(
                 user_id=u.id,
@@ -780,7 +780,7 @@ def deduct_underwriter_wallet(
     )
     total_credited = sum(int(t.amount_inr) for t in u_ledger if t.transaction_type == "CREDIT")
     total_deducted = sum(int(t.amount_inr) for t in u_ledger if t.transaction_type == "DEDUCTION")
-    live_balance = total_credited - total_deducted
+    live_balance = max(0, total_credited - total_deducted)
     if user.wallet_balance_inr != live_balance:
         user.wallet_balance_inr = live_balance
         db.commit()
