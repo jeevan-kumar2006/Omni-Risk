@@ -62,7 +62,7 @@ const GUIDE_STEPS = [
     points: [
       'Click the coral "Run Assessment" button in the client header. The deterministic underwriting engine evaluates all 19 Indian clauses against the active Policy Version first.',
       'Hybrid BM25 + Dense vector retrieval pulls verbatim regulatory rules from `global_indian_pc_rules` and tenant-isolated snippets from `client_documents`.',
-      'Structured LLM synthesis (`nvidia/nemotron-3-ultra-550b-a55b` with `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback via NVIDIA NIM) generates the executive summary under <20s SLA without overriding deterministic risk tiers or deductibles.',
+      'Structured LLM synthesis (`nvidia/nemotron-3.5-lightning-30b-a3b` via NVIDIA NIM, with optional explicit fallback via `NVIDIA_FALLBACK_MODELS`) generates the executive summary under <20s SLA without overriding deterministic risk tiers or deductibles.',
     ],
   },
   {

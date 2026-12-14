@@ -82,6 +82,8 @@ def test_llm_telemetry_and_timeout_failover(monkeypatch):
     import types
 
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fake-key")
+    monkeypatch.setenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    monkeypatch.setenv("NVIDIA_FALLBACK_MODELS", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     get_settings.cache_clear()
 
     expected = _LLMIndianRiskDraft(
@@ -98,7 +100,7 @@ def test_llm_telemetry_and_timeout_failover(monkeypatch):
             seen_timeouts[self._model] = kwargs.get("timeout")
 
         def invoke(self, _msgs):
-            if self._model == "nvidia/nemotron-3-ultra-550b-a55b":
+            if self._model == "nvidia/nemotron-3.5-lightning-30b-a3b":
                 raise TimeoutError("NVIDIA primary timed out after 30s")
 
             class _M:
@@ -118,7 +120,7 @@ def test_llm_telemetry_and_timeout_failover(monkeypatch):
     assert res.input_tokens == 500
     assert res.output_tokens == 100
     assert seen_timeouts == {
-        "nvidia/nemotron-3-ultra-550b-a55b": 30.0,
+        "nvidia/nemotron-3.5-lightning-30b-a3b": 30.0,
         "nvidia/nemotron-3.5-super-vl-120b-a12b": 30.0,
     }
     get_settings.cache_clear()
@@ -132,7 +134,7 @@ def test_nvidia_primary_success_and_missing_key_error(monkeypatch):
         recommended_irdai_product="BLUS",
         overall_risk_tier="Moderate",
         applicable_deductible_inr=10000,
-        executive_summary="Primary Nemotron Ultra structured output.",
+        executive_summary="Primary Nemotron 3.5 Lightning structured output.",
     )
     seen_kwargs: dict = {}
 
@@ -151,13 +153,17 @@ def test_nvidia_primary_success_and_missing_key_error(monkeypatch):
     nv_mod.ChatNVIDIA = _PrimaryOk
     monkeypatch.setitem(sys.modules, "langchain_nvidia_ai_endpoints", nv_mod)
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-primary-test")
+    monkeypatch.setenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    monkeypatch.setenv("NVIDIA_FALLBACK_MODELS", "")
     get_settings.cache_clear()
 
     res = invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
     assert res.fallback_used is False
     assert res.provider == "nvidia"
-    assert res.model == "nvidia/nemotron-3-ultra-550b-a55b"
-    assert res.parsed.executive_summary == "Primary Nemotron Ultra structured output."
+    assert res.model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert res.parsed.executive_summary == "Primary Nemotron 3.5 Lightning structured output."
+    assert seen_kwargs["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert seen_kwargs["api_key"] == "nvapi-primary-test"
     assert seen_kwargs["base_url"] == "https://integrate.api.nvidia.com/v1"
     assert seen_kwargs["model_kwargs"] == {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -165,4 +171,49 @@ def test_nvidia_primary_success_and_missing_key_error(monkeypatch):
     get_settings.cache_clear()
     with pytest.raises(RuntimeError, match="NVIDIA_API_KEY is not configured"):
         invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
+    get_settings.cache_clear()
+
+
+def test_nemotron_lightning_no_silent_fallback_and_env_override(monkeypatch):
+    """When NVIDIA_FALLBACK_MODELS is empty, primary failure raises explicitly with zero fallback calls."""
+    import pytest
+    import types
+    from app.config import Settings
+
+    # 1. Code defaults (independent of local .env)
+    defaults = Settings(_env_file=None)
+    assert defaults.NVIDIA_MODEL == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert defaults.NVIDIA_FALLBACK_MODELS == ""
+    assert defaults.nvidia_fallback_models_list == []
+    assert defaults.NVIDIA_BASE_URL == "https://integrate.api.nvidia.com/v1"
+    assert defaults.GEMINI_EMBEDDING_MODEL == "models/gemini-embedding-001"
+
+    # 2. Environment variables override defaults cleanly
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-override-key")
+    monkeypatch.setenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    monkeypatch.setenv("NVIDIA_FALLBACK_MODELS", "")
+    monkeypatch.setenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.NVIDIA_API_KEY == "nvapi-override-key"
+    assert s.NVIDIA_MODEL == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert s.nvidia_fallback_models_list == []
+
+    # 3. Primary failure with empty fallback list must fail explicitly without trying any other model
+    called_models: list[str] = []
+
+    class _AlwaysFailPrimary:
+        def __init__(self, **kwargs):
+            called_models.append(kwargs["model"])
+
+        def invoke(self, _msgs, **_kw):
+            raise RuntimeError("503 NIM upstream error")
+
+    nv_mod = types.ModuleType("langchain_nvidia_ai_endpoints")
+    nv_mod.ChatNVIDIA = _AlwaysFailPrimary
+    monkeypatch.setitem(sys.modules, "langchain_nvidia_ai_endpoints", nv_mod)
+
+    with pytest.raises(RuntimeError, match="no fallback models are configured"):
+        invoke_structured_messages_with_fallback(_LLMIndianRiskDraft, "sys", "user")
+    assert called_models == ["nvidia/nemotron-3.5-lightning-30b-a3b"]
     get_settings.cache_clear()

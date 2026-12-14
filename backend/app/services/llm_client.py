@@ -262,8 +262,8 @@ def _invoke_nvidia_candidate(
         return res, in_tok, out_tok, cost
 
     # Use direct chat completion + explicit JSON schema + balanced-brace extraction.
-    # Avoids ChatNVIDIA.with_structured_output() sending `nvext.guided_json` which NIM
-    # endpoints such as nvidia/nemotron-3-ultra-550b-a55b reject with HTTP 400.
+    # Avoids ChatNVIDIA.with_structured_output() sending `nvext.guided_json` which some
+    # hosted NIM endpoints reject with HTTP 400.
     schema_json = json.dumps(schema_cls.model_json_schema(), indent=2)
     json_user_prompt = (
         f"{user_prompt}\n\n"
@@ -369,11 +369,19 @@ def invoke_structured_messages_with_fallback(
         except Exception as exc:
             last_exc = exc
             errors.append(f"{model_name}: {_redact_secrets(str(exc))}")
-            logger.warning("NVIDIA NIM LLM (%s) failed (%s). Trying next fallback.", model_name, exc)
+            if idx + 1 < len(candidates):
+                logger.warning("NVIDIA NIM LLM (%s) failed (%s). Trying next fallback.", model_name, exc)
+            else:
+                logger.warning("NVIDIA NIM LLM (%s) failed (%s). No further fallback models configured.", model_name, exc)
 
     if deadline_monotonic is not None and (deadline_monotonic - time.perf_counter()) <= 0.5:
         raise TimeoutError(
             f"Assessment E2E SLA deadline exceeded across NVIDIA NIM candidates ({' | '.join(errors)})."
+        ) from last_exc
+
+    if len(candidates) == 1:
+        raise RuntimeError(
+            f"Primary NVIDIA NIM model '{settings.NVIDIA_MODEL}' failed and no fallback models are configured ({errors[0]})."
         ) from last_exc
 
     raise RuntimeError(

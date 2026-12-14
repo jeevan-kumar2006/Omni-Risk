@@ -42,7 +42,7 @@ def _fake_settings():
         has_nvidia_api_key=True,
         NVIDIA_API_KEY="test-key",
         NVIDIA_BASE_URL="https://integrate.api.nvidia.com/v1",
-        NVIDIA_MODEL="nvidia/nemotron-3-ultra-550b-a55b",
+        NVIDIA_MODEL="nvidia/nemotron-3.5-lightning-30b-a3b",
         nvidia_fallback_models_list=["nvidia/nemotron-3.5-super-vl-120b-a12b"],
         NVIDIA_MAX_TOKENS=2048,
         NVIDIA_ENABLE_THINKING=False,
@@ -67,7 +67,7 @@ def test_shared_deadline_caps_primary_and_fallback_budgets(monkeypatch):
             seen_timeouts[model] = float(timeout or 0.0)
 
         def invoke(self, _messages):
-            if self.model_name == "nvidia/nemotron-3-ultra-550b-a55b":
+            if self.model_name == "nvidia/nemotron-3.5-lightning-30b-a3b":
                 raise RuntimeError("primary transient error")
             return SimpleNamespace(content='{"summary": "fallback ok"}')
 
@@ -83,7 +83,7 @@ def test_shared_deadline_caps_primary_and_fallback_budgets(monkeypatch):
     )
     assert result.parsed.summary == "fallback ok"
     assert result.fallback_used is True
-    primary_t = seen_timeouts["nvidia/nemotron-3-ultra-550b-a55b"]
+    primary_t = seen_timeouts["nvidia/nemotron-3.5-lightning-30b-a3b"]
     fallback_t = seen_timeouts["nvidia/nemotron-3.5-super-vl-120b-a12b"]
     # Primary gets 60% of 10s (~6s), fallback gets remaining (<=10s), both strictly capped below 30s default.
     assert 0.5 < primary_t <= 6.5
@@ -141,7 +141,7 @@ def test_shared_deadline_skips_fallback_when_primary_exhausts_budget(monkeypatch
             "User",
             deadline_monotonic=time.perf_counter() + 0.65,
         )
-    assert called_models == ["nvidia/nemotron-3-ultra-550b-a55b"]
+    assert called_models == ["nvidia/nemotron-3.5-lightning-30b-a3b"]
 
 
 def test_assess_endpoint_returns_504_on_sla_timeout(tmp_path, monkeypatch):

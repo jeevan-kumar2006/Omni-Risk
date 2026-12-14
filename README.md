@@ -5,7 +5,7 @@
 > **Team:** Anagha K G (`4JN24CS009`), B S Nithya (`4JN24CS024`), Jeevan Kumar A (`4JN24CS062`), Karthik Kumar M (`4JN24CS065`)  
 > **Guide:** Dr. Benakappa S M (Associate Professor, Dept. of CS&E)
 
-Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis via NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b` primary + `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Public Landing Page, Underwriter Workbench, and Admin Governance Portal.
+Omni Risk is an India-exclusive, multi-tenant Commercial Property & Casualty (P&C) pre-underwriting risk triage platform combining a **Deterministic 5-State Underwriting Engine**, **Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**, **LangChain Structured LLM Synthesis via NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`, with optional explicit fallback via `NVIDIA_FALLBACK_MODELS`)**, **FastAPI + Alembic**, and a **React + TypeScript (Tailwind CSS)** Public Landing Page, Underwriter Workbench, and Admin Governance Portal.
 
 ---
 
@@ -35,7 +35,7 @@ flowchart TB
         DET["Deterministic 5-State Underwriting Engine<br/>(PASS | BREACH | UNKNOWN | N/A | INSUFFICIENT)<br/>Roof Age, Fire Safety, Flood/Seismic, Claims, IRDAI"]
         QB["Attribute-Driven Query Builder"]
         RAG["Dual-Namespace ChromaDB (Hybrid BM25 + Dense RRF)<br/>1. global_indian_pc_rules (CL-1.1..CL-7.4)<br/>2. client_documents (strict client_id filter)"]
-        LLM["LangChain Structured LLM (NVIDIA NIM)<br/>Primary: nvidia/nemotron-3-ultra-550b-a55b<br/>Fallback: nvidia/nemotron-3.5-super-vl-120b-a12b<br/>Tracing: LangSmith"]
+        LLM["LangChain Structured LLM (NVIDIA NIM)<br/>Primary: nvidia/nemotron-3.5-lightning-30b-a3b<br/>Fallback: Optional (NVIDIA_FALLBACK_MODELS)<br/>Tracing: LangSmith"]
         GUARD["Multi-Axis Guardrails & Pydantic IndianRiskBrief<br/>Injection Fencing + Ungrounded Clause Stripping<br/>Zero Schema Drift"]
     end
 
@@ -73,7 +73,7 @@ flowchart TB
 2. **Layer 2 — Hardened 4-Step PDF Onboarding & Admin JSON Import**: Supports Admin-only normalized JSON ingestion (`POST /api/clients/import-json`) and per-step Underwriter PDF upload (`pypdf` + `pdfplumber` + flagged LLM fallback) with 10 MB size cap (`413 Payload Too Large` on both step PDFs and Admin rulebook `.docx`/`.pdf` uploads), `%PDF-` magic-byte validation, SHA-256 checksums, encrypted/scanned PDF rejection (`OCR_REQUIRED`), human extraction approval, and explicit `SKIP` flags.
 3. **Layer 3 — Deterministic 5-State Underwriting Engine & Staged Policy Lifecycle**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters. SQLite is the authoritative source of truth; Admin policy edits use a staged lifecycle (`STAGING` -> ChromaDB vector indexing -> `ACTIVE`, with explicit rollback `/api/admin/policy-versions/{id}/rollback`, divergence reconciliation `/api/admin/policy-versions/reconcile`, and an in-process write lock) so partial failures never silently activate split-brain state. Clears obsolete `OPEN` binding conditions on re-assessment while preserving `EVIDENCE_SUBMITTED`, `VERIFIED`, and `WAIVED` audit records.
 4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Uses explicit Gemini task types (`RETRIEVAL_DOCUMENT` on ingestion via `embed_texts`, `RETRIEVAL_QUERY` on search via `embed_queries`) with `models/gemini-embedding-001` and order-invariant Reciprocal Rank Fusion (`rrf_k = 10.0`) on **both** `global_indian_pc_rules` (with product, active policy version, and `as_of_date` effective-date filtering + bounded candidate backfill) and tenant-isolated `client_documents` (`where={"client_id": client_id}`). Query construction reads active thresholds dynamically from the authoritative policy registry (`query_builder.py`).
-5. **Layer 5 — Guarded LLM Orchestration (LangChain Integrations + Explicit Python Pipeline)**: Uses LangChain model, embedding, message, and callback primitives (`ChatNVIDIA`, `GoogleGenerativeAIEmbeddings`, `SystemMessage`/`HumanMessage`, `UsageMetadataCallbackHandler`, LangSmith `@traceable`) orchestrated in explicit Python functions (not LCEL `|` pipe chains) for strict deterministic authority and shared `<20s` wall-clock SLA deadline enforcement (`ASSESSMENT_SLA_BUDGET_SECONDS=18.0`, returning `HTTP 504` on expiry). Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs **NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b` primary + `nvidia/nemotron-3.5-super-vl-120b-a12b` fallback)**, validates JSON via fenced/balanced `JSONDecoder().raw_decode` + Pydantic v2, strips case-insensitive ungrounded clause citations (`CL-*`), and replaces contradictory narratives with deterministic summaries.
+5. **Layer 5 — Guarded LLM Orchestration (LangChain Integrations + Explicit Python Pipeline)**: Uses LangChain model, embedding, message, and callback primitives (`ChatNVIDIA`, `GoogleGenerativeAIEmbeddings`, `SystemMessage`/`HumanMessage`, `UsageMetadataCallbackHandler`, LangSmith `@traceable`) orchestrated in explicit Python functions (not LCEL `|` pipe chains) for strict deterministic authority and shared `<20s` wall-clock SLA deadline enforcement (`ASSESSMENT_SLA_BUDGET_SECONDS=18.0`, returning `HTTP 504` on expiry). Wraps applicant content inside `<untrusted_applicant_data>` with prompt-injection sanitization, runs **NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b` via `https://integrate.api.nvidia.com/v1`, with optional explicit fallback via `NVIDIA_FALLBACK_MODELS` — empty by default so primary failures surface explicitly without silent fallback)**, validates JSON via fenced/balanced `JSONDecoder().raw_decode` + Pydantic v2, strips case-insensitive ungrounded clause citations (`CL-*`), and replaces contradictory narratives with deterministic summaries.
 6. **Layer 6 — Persistent Operations, Lead Onboarding, Wallet, Support & React Workbench**:
    - **Public Landing Page & Lead Capture**: Prospective businesses submit inquiries via **Contact the Team** (`POST /api/leads`), triaged inside the Admin **New Client** queue and converted with one click into assigned 15-digit `File ID` workspaces.
    - **Underwriter Submissions, Rework Queue & Commission Wallet**: Completed 4-step assessed files can be submitted to Admin (`POST /api/clients/{id}/submit`), triggering a **`COMMISSION UPDATED` / `+₹1,000 Credited`** overlay (formal mode toggleable via `Ctrl + Shift + T`), automatic flat **`₹1,000/file`** `CREDIT` ledger persistence (duplicate-guarded), and an **Underwriter `Rework`** queue highlighting files returned by Admin (`ADMIN_RETURNED`).
@@ -131,11 +131,32 @@ flowchart TB
 
 ## Local Setup & Running
 
-### 1. Environment Configuration
+### 1. Environment Configuration (NVIDIA NIM + Gemini Embeddings)
 ```powershell
 Copy-Item .env.example .env
-# Set NVIDIA_API_KEY and GEMINI_API_KEY (for embeddings) plus optional LANGSMITH_API_KEY inside .env
 ```
+Configure the following variables inside `.env`:
+- **LLM Provider:** NVIDIA NIM (`https://integrate.api.nvidia.com/v1`)
+- **Primary Model:** Nemotron 3.5 Lightning 30B A3B (`NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b`)
+- **API Key:** `NVIDIA_API_KEY=<your_nvidia_nim_key>`
+- **Optional Fallback:** Leave `NVIDIA_FALLBACK_MODELS=` empty to fail explicitly on primary errors without silent fallback, or supply a comma-separated list of NIM model IDs if desired.
+- **Reasoning Toggle:** `NVIDIA_ENABLE_THINKING=false` (disabled by default for predictable JSON output and lower latency).
+- **Vector Embeddings (Separate):** `GEMINI_API_KEY=<your_google_ai_studio_key>` and `GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001` (used strictly for ChromaDB embeddings; never replaced by `NVIDIA_API_KEY`).
+
+> **Restart Required After Editing `.env`:** `Settings` is cached via `@lru_cache`. Stop the running `uvicorn` process (`Ctrl+C`) and restart it (`uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000`) so updated `.env` values take effect.
+
+#### Render Deployment Environment Variables
+In your Render Web Service (**Environment → Environment Variables**), configure:
+- `NVIDIA_API_KEY` = `<your_nvidia_nim_key>`
+- `NVIDIA_MODEL` = `nvidia/nemotron-3.5-lightning-30b-a3b`
+- `NVIDIA_FALLBACK_MODELS` = *(leave empty, or set comma-separated NIM fallback model IDs)*
+- `NVIDIA_BASE_URL` = `https://integrate.api.nvidia.com/v1`
+- `NVIDIA_ENABLE_THINKING` = `false`
+- `ASSESSMENT_SLA_BUDGET_SECONDS` = `18.0`
+- `GEMINI_API_KEY` = `<your_google_ai_studio_key>`
+- `GEMINI_EMBEDDING_MODEL` = `models/gemini-embedding-001`
+- `ENVIRONMENT` = `production`, `ENABLE_DEMO_SEED` = `false`, `TRUST_PROXY_HEADERS` = `true`, `JWT_SECRET_KEY` = `<32+-char-random-secret>`, `ALLOWED_ORIGINS` = `https://<your-vercel-domain>`
+Save changes in Render to trigger an automatic service redeploy.
 
 ### 2. Backend (Python 3.11+)
 ```powershell

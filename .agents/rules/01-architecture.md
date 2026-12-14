@@ -17,7 +17,7 @@ All implementation phases MUST strictly adhere to the following locked runtime s
 | **PDF Parsing** | `pypdf` + `pdfplumber` | Dual parser: `pypdf` for fast linear text extraction; `pdfplumber` fallback for tables, ledgers, and multi-column forms. |
 | **PDF Generation (Seed Data)** | `reportlab` or `fpdf2` | Used strictly for synthetic Indian MSME client document packets and optional manual export. |
 | **LLM Orchestration** | LangChain (`langchain`, `langchain-nvidia-ai-endpoints`, `langchain-google-genai`, `langchain-chroma`) | Single-agent grounded orchestration; no multi-agent loops on the hot assessment path. |
-| **Runtime LLM** | `nvidia/nemotron-3-ultra-550b-a55b` (fallback: `nvidia/nemotron-3.5-super-vl-120b-a12b`) via `langchain-nvidia-ai-endpoints` | Authenticated via `NVIDIA_API_KEY` (NVIDIA NIM API). |
+| **Runtime LLM** | `nvidia/nemotron-3.5-lightning-30b-a3b` (optional explicit fallback via `NVIDIA_FALLBACK_MODELS`) via `langchain-nvidia-ai-endpoints` | Authenticated via `NVIDIA_API_KEY` (NVIDIA NIM API). |
 | **Embedding Model** | `models/gemini-embedding-001` via `langchain-google-genai` (Google AI Studio API) | Authenticated via `GEMINI_API_KEY`. Used consistently across both ChromaDB namespaces. |
 | **Validation Layer** | Pydantic v2 (`pydantic>=2.0`) | Deterministic extraction schemas (Steps 1–4) and `IndianRiskBrief` output enforcement. |
 | **Authentication** | JWT (`PyJWT` or `python-jose`) + `passlib[bcrypt]` | Stateless Bearer token auth with strict role & tenant guards. |
@@ -53,7 +53,7 @@ Every backend module and frontend view maps cleanly onto this 6-layer architectu
    - Deduplicates retrieved `global_indian_pc_rules` chunks by `clause_id` and merges targeted evidence snippets from `client_documents`.
 
 5. **Layer 5 — LangChain Single-Agent Cross-Verification Layer**
-   - Executes a single grounded `nvidia/nemotron-3-ultra-550b-a55b` invocation (with automatic fallback to `nvidia/nemotron-3.5-super-vl-120b-a12b`) combining:
+   - Executes a single grounded `nvidia/nemotron-3.5-lightning-30b-a3b` invocation (with optional explicit fallback via `NVIDIA_FALLBACK_MODELS`) combining:
      - `[Normalized Client Profile JSON (Steps 1–4 + Skip Flags)]`
      - `[Retrieved Global Indian P&C Guideline Clauses (with clause_id)]`
      - `[Retrieved Client Document Evidence Snippets (with source_document)]`
@@ -76,7 +76,7 @@ To guarantee end-to-end risk assessment latency well under the **20-second SLA**
 - **Risk Assessment Phase (`POST /api/clients/{client_id}/assess`)**:
   - Reads pre-extracted Step 1–4 JSON directly from SQLite (zero PDF I/O).
   - Runs targeted queries against `global_indian_pc_rules` and `client_documents` (filtered by `client_id`).
-  - Executes **one** `nvidia/nemotron-3-ultra-550b-a55b` structured-output cross-verification call (with NVIDIA NIM fallback).
+  - Executes **one** `nvidia/nemotron-3.5-lightning-30b-a3b` structured-output cross-verification call (with optional explicit NVIDIA NIM fallback).
   - Records exact wall-clock `execution_time_ms` in both the response payload and SQLite audit log.
   - **Live JSON Inspector Re-Run**: Editing attributes (e.g., changing `building_age_years` from `10` to `35`) updates the persisted Step JSON in SQLite and triggers the fast `<10s` assessment path immediately.
 

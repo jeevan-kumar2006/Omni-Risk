@@ -123,14 +123,18 @@ def test_manual_validation_and_19_clauses():
 
 def test_config_and_runtime_pins():
     import bcrypt
+    from app.config import Settings
 
-    settings = get_settings()
-    assert settings.NVIDIA_MODEL == "nvidia/nemotron-3-ultra-550b-a55b"
-    assert settings.nvidia_fallback_models_list == ["nvidia/nemotron-3.5-super-vl-120b-a12b"]
-    assert settings.GEMINI_EMBEDDING_MODEL == "models/gemini-embedding-001"
-    assert not hasattr(settings, "GEMINI_MODEL")
-    assert not hasattr(settings, "GROQ_MODEL")
-    assert "http://localhost:5173" in settings.allowed_origins_list
+    default_settings = Settings(_env_file=None)
+    assert default_settings.NVIDIA_MODEL == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert default_settings.NVIDIA_FALLBACK_MODELS == ""
+    assert default_settings.nvidia_fallback_models_list == []
+    assert default_settings.NVIDIA_BASE_URL == "https://integrate.api.nvidia.com/v1"
+    assert default_settings.NVIDIA_ENABLE_THINKING is False
+    assert default_settings.GEMINI_EMBEDDING_MODEL == "models/gemini-embedding-001"
+    assert not hasattr(default_settings, "GEMINI_MODEL")
+    assert not hasattr(default_settings, "GROQ_MODEL")
+    assert "http://localhost:5173" in default_settings.allowed_origins_list
     assert bcrypt.__version__ == "4.0.1"
 
 
@@ -140,6 +144,8 @@ def test_llm_fallback_to_secondary_nvidia_model_on_primary_failure(monkeypatch):
     from app.services.llm_client import invoke_structured_with_fallback
 
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fake-test-key")
+    monkeypatch.setenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    monkeypatch.setenv("NVIDIA_FALLBACK_MODELS", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     get_settings.cache_clear()
 
     expected_draft = _LLMIndianRiskDraft(
@@ -157,7 +163,7 @@ def test_llm_fallback_to_secondary_nvidia_model_on_primary_failure(monkeypatch):
             self._model = kwargs.get("model")
 
         def invoke(self, _messages):
-            if self._model == "nvidia/nemotron-3-ultra-550b-a55b":
+            if self._model == "nvidia/nemotron-3.5-lightning-30b-a3b":
                 raise RuntimeError("503 Primary NIM unavailable")
 
             class _Msg:
@@ -172,7 +178,7 @@ def test_llm_fallback_to_secondary_nvidia_model_on_primary_failure(monkeypatch):
     result = invoke_structured_with_fallback(_LLMIndianRiskDraft, "test prompt")
     assert result.executive_summary == "NVIDIA fallback succeeded."
     assert [c["model"] for c in captured_calls] == [
-        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
         "nvidia/nemotron-3.5-super-vl-120b-a12b",
     ]
     get_settings.cache_clear()
@@ -254,8 +260,9 @@ def test_auth_rbac_and_tenant_isolation(isolated_env):
         h = client.get("/health")
         assert h.status_code == 200
         assert h.json()["global_clauses_count"] == 19
-        assert h.json()["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
-        assert h.json()["backup_model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        assert h.json()["model"] == settings.NVIDIA_MODEL
+        expected_backup = settings.nvidia_fallback_models_list[0] if settings.nvidia_fallback_models_list else None
+        assert h.json()["backup_model"] == expected_backup
         assert h.json()["embedding_model"] == "models/gemini-embedding-001"
         assert "groq_api_key_configured" not in h.json()
 

@@ -49,7 +49,7 @@ def create_app() -> FastAPI:
         version=settings.APP_VERSION,
         description=(
             "India-exclusive multi-tenant Commercial P&C Pre-Underwriting Risk Triage Copilot "
-            "powered by Dual-Namespace ChromaDB RAG, LangChain (nvidia/nemotron-3-ultra-550b-a55b), and Pydantic v2."
+            "powered by Dual-Namespace ChromaDB RAG, LangChain (nvidia/nemotron-3.5-lightning-30b-a3b), and Pydantic v2."
         ),
         lifespan=lifespan,
     )

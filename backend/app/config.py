@@ -18,10 +18,10 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
 
-    # NVIDIA NIM LLM Configuration (primary + fallback synthesis & PDF extraction)
+    # NVIDIA NIM LLM Configuration (primary synthesis & PDF extraction; optional comma-separated fallbacks)
     NVIDIA_API_KEY: str = ""
-    NVIDIA_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
-    NVIDIA_FALLBACK_MODELS: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    NVIDIA_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    NVIDIA_FALLBACK_MODELS: str = ""
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_ENABLE_THINKING: bool = False
     NVIDIA_MAX_TOKENS: int = 4096
