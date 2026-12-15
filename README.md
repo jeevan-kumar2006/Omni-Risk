@@ -23,7 +23,7 @@ flowchart TB
     end
 
     subgraph ADM_UI["Admin Governance Portal (Lazy Bundle)"]
-        ADM["Rulebook (.docx/.pdf Upload + Clause CRUD),<br/>New Client Leads Queue -> Convert & Assign,<br/>Clients & Assignments (15-Digit File ID + JSON Import),<br/>Submissions & Rechecks, Underwriters & Activity,<br/>Underwriter Wallets & Deductions,<br/>Support (Force Close), Admin Profile Analytics"]
+        ADM["Rulebook (.docx/.pdf Upload + Clause CRUD),<br/>New Client Leads Queue -> Convert & Assign,<br/>Clients & Assignments (15-Digit File ID + JSON Import),<br/>Submissions & Rechecks (Rework Deductions),<br/>Underwriters & Activity, Underwriter Wallets (Read-Only Ledger),<br/>Support (Force Close), Admin Profile Analytics"]
     end
 
     subgraph API["Layer 1 & 2: FastAPI REST Layer + PDF Hardening"]
@@ -69,7 +69,7 @@ flowchart TB
 
 ## 6 Architectural Layers
 
-1. **Layer 1 — JWT Auth, Strict RBAC & Security Controls**: Role-based access (`ADMIN` vs `UNDERWRITER`), strict `(underwriter_id, client_id)` tenant isolation, immediate JWT revocation (`401`) on deleted/terminated accounts, **Admin-only client creation, JSON import, editing, deletion, and assignment** with unique **15-digit numeric `File ID`s**, sliding-window login/lead rate limiting (`429`) keyed on `request.client.host` (with opt-in `TRUST_PROXY_HEADERS=true` for reverse proxies) + bounded bucket eviction + account enumeration protection, immutable historical actor attribution (`actor_email_snapshot`, `actor_name_snapshot`, `actor_role_snapshot`) on `assessment_audits`, production fail-fast guards (`ENVIRONMENT=production`), and `X-Request-ID` tracing.
+1. **Layer 1 — JWT Auth, Strict RBAC & Security Controls**: Role-based access (`ADMIN` vs `UNDERWRITER`), strict `(underwriter_id, client_id)` tenant isolation, immediate JWT revocation (`401`) on deleted/terminated accounts, **Admin-only client creation, JSON import, editing, deletion, and assignment** with unique **15-digit numeric `File ID`s**, thread-safe sliding-window login/lead rate limiting (`429`) keyed on `request.client.host` (with opt-in `TRUST_PROXY_HEADERS=true` + `trusted_proxy_ips_set` for reverse proxies) + bounded `5,000`-bucket eviction + account enumeration protection, `150 KB` avatar payload cap (`413`), immutable historical actor attribution (`actor_email_snapshot`, `actor_name_snapshot`, `actor_role_snapshot`) on `assessment_audits`, production fail-fast guards (`ENVIRONMENT=production`, blocking weak `JWT_SECRET_KEY` and wildcard `*` in `ALLOWED_ORIGINS`, plus non-production weak-secret startup warnings), and `X-Request-ID` tracing.
 2. **Layer 2 — Hardened 4-Step PDF Onboarding & Admin JSON Import**: Supports Admin-only normalized JSON ingestion (`POST /api/clients/import-json`) and per-step Underwriter PDF upload (`pypdf` + `pdfplumber` + flagged LLM fallback) with 10 MB size cap (`413 Payload Too Large` on both step PDFs and Admin rulebook `.docx`/`.pdf` uploads), `%PDF-` magic-byte validation, SHA-256 checksums, encrypted/scanned PDF rejection (`OCR_REQUIRED`), human extraction approval, and explicit `SKIP` flags.
 3. **Layer 3 — Deterministic 5-State Underwriting Engine & Staged Policy Lifecycle**: Evaluates all 19 Indian P&C clauses (`CL-1.1`–`CL-7.4`) covering IRDAI product tiers (`BSUS`, `BLUS`, `SFSP`, `IAR`), 15%/10% underinsurance, roof age limits, State Fire NOC & sprinklers, CEA electrical audits, STFI floodplains, BIS IS 1893 Seismic Zones II–V, and 3-year claims thresholds using dynamic `PolicyVersion` parameters. SQLite is the authoritative source of truth; Admin policy edits use a staged lifecycle (`STAGING` -> ChromaDB vector indexing -> `ACTIVE`, with explicit rollback `/api/admin/policy-versions/{id}/rollback`, divergence reconciliation `/api/admin/policy-versions/reconcile`, and an in-process write lock) so partial failures never silently activate split-brain state. Clears obsolete `OPEN` binding conditions on re-assessment while preserving `EVIDENCE_SUBMITTED`, `VERIFIED`, and `WAIVED` audit records.
 4. **Layer 4 — Hybrid BM25 + Dense Dual-Namespace ChromaDB RAG**: Uses explicit Gemini task types (`RETRIEVAL_DOCUMENT` on ingestion via `embed_texts`, `RETRIEVAL_QUERY` on search via `embed_queries`) with `models/gemini-embedding-001` and order-invariant Reciprocal Rank Fusion (`rrf_k = 10.0`) on **both** `global_indian_pc_rules` (with product, active policy version, and `as_of_date` effective-date filtering + bounded candidate backfill) and tenant-isolated `client_documents` (`where={"client_id": client_id}`). Query construction reads active thresholds dynamically from the authoritative policy registry (`query_builder.py`).
@@ -77,7 +77,7 @@ flowchart TB
 6. **Layer 6 — Persistent Operations, Lead Onboarding, Wallet, Support & React Workbench**:
    - **Public Landing Page & Lead Capture**: Prospective businesses submit inquiries via **Contact the Team** (`POST /api/leads`), triaged inside the Admin **New Client** queue and converted with one click into assigned 15-digit `File ID` workspaces.
    - **Underwriter Submissions, Rework Queue & Commission Wallet**: Completed 4-step assessed files can be submitted to Admin (`POST /api/clients/{id}/submit`), triggering a **`COMMISSION UPDATED` / `+₹1,000 Credited`** overlay (formal mode toggleable via `Ctrl + Shift + T`), automatic flat **`₹1,000/file`** `CREDIT` ledger persistence (duplicate-guarded), and an **Underwriter `Rework`** queue highlighting files returned by Admin (`ADMIN_RETURNED`).
-   - **Admin Governance & Misuse Controls**: Admin manages the `.docx`/`.pdf` Rulebook (clause Add/Edit/Delete), Clients & Assignments, Submissions & Rechecks, Underwriters & Activity (credentials, `Junior Underwriter` designation, Flag for Termination, Terminate), Underwriter Wallets & Deductions, Support Tickets (Force Close), and Admin Profile Analytics + persistent circular avatars.
+   - **Admin Governance & Misuse Controls**: Admin manages the `.docx`/`.pdf` Rulebook (clause Add/Edit/Delete), Clients & Assignments, Submissions & Rechecks (with a Return-for-Rework modal supporting optional non-negative commission deductions capped at available balance), Underwriters & Activity (credentials, `Junior Underwriter` designation, Flag for Termination, Terminate), Underwriter Wallets (read-only commission ledger with live balances clamped at `₹0`; standalone deductions disabled), Support Tickets (Force Close), and Admin Profile Analytics + persistent circular avatars (compressed and capped at `150 KB` / `413`).
    - **Support Escalations**: Underwriters can maintain up to **3 active support tickets** (`ACTIVE: X/3`), close open tickets individually, and cannot reopen tickets Force-Closed by an Admin (`403`).
 
 ---
@@ -92,7 +92,7 @@ flowchart TB
 | **Assessment, Workflow & Reports** | `POST /api/clients/{id}/assess`, `POST /api/clients/{id}/what-if`, `GET /api/clients/{id}/assessments`, `/compare`, `GET/PATCH /api/clients/{id}/conditions`, `GET /api/clients/{id}/export-pdf` |
 | **Submissions, Rework & Wallet** | `POST /api/clients/{id}/submit`, `GET /api/clients/submissions/me`, `GET /api/clients/rework`, `GET /api/clients/wallet/me`, `GET /api/clients/analytics/summary` |
 | **Support Tickets** | `GET/POST /api/support/tickets` (3-active cap, Underwriter-only create), `POST /api/support/tickets/{id}/reply`, `PATCH /api/support/tickets/{id}` (Admin Force Close) |
-| **Admin Governance** | `GET/POST/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload` (`.docx`/`.pdf`), `GET/POST/PATCH/DELETE /api/admin/users`, `/users/{id}/activity`, `GET /api/admin/wallets`, `POST /api/admin/wallets/{id}/deduct`, `GET/PATCH /api/admin/submissions`, `GET /api/admin/profile/stats` |
+| **Admin Governance** | `GET/POST/PUT/DELETE /api/admin/guidelines`, `POST /api/admin/guidelines/upload` (`.docx`/`.pdf`), `GET/POST/PATCH/DELETE /api/admin/users`, `/users/{id}/activity`, `GET /api/admin/wallets` (`>= ₹0` clamped), `POST /api/admin/wallets/{id}/deduct` (rework-only via `ADMIN_RETURNED` `submission_id`), `GET/PATCH /api/admin/submissions` (rework deduction support), `GET /api/admin/profile/stats` |
 
 ---
 
@@ -108,7 +108,7 @@ flowchart TB
 
 ---
 
-## 10-Layer Evaluation Methodology & Verified Results (`Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md`)
+## 10-Layer Evaluation Methodology & Verified Results
 
 `backend/scripts/run_evaluation.py` invokes the real `run_client_risk_assessment()` pipeline on isolated SQLite + ChromaDB instances, strictly separating offline-mock runs (`--mode offline-mock`), live retrieval runs (`--mode live-retrieval-mock-llm`), and full live LLM runs (`--mode live-e2e`, which never substitutes mock output on failure).
 
@@ -155,7 +155,7 @@ In your Render Web Service (**Environment → Environment Variables**), configur
 - `ASSESSMENT_SLA_BUDGET_SECONDS` = `18.0`
 - `GEMINI_API_KEY` = `<your_google_ai_studio_key>`
 - `GEMINI_EMBEDDING_MODEL` = `models/gemini-embedding-001`
-- `ENVIRONMENT` = `production`, `ENABLE_DEMO_SEED` = `false`, `TRUST_PROXY_HEADERS` = `true`, `JWT_SECRET_KEY` = `<32+-char-random-secret>`, `ALLOWED_ORIGINS` = `https://<your-vercel-domain>`
+- `ENVIRONMENT` = `production`, `ENABLE_DEMO_SEED` = `false`, `TRUST_PROXY_HEADERS` = `true`, `JWT_SECRET_KEY` = `<32+-char-random-secret>`, `ALLOWED_ORIGINS` = `https://<your-vercel-domain>` *(explicit origins only; wildcard `*` is blocked in production)*
 Save changes in Render to trigger an automatic service redeploy.
 
 ### 2. Backend (Python 3.11+)
@@ -197,6 +197,6 @@ docker compose up --build
 cd frontend; npx tsc --noEmit; npm run build
 .\backend\venv\Scripts\python.exe scripts\export_submission.py                       # Builds exports/omni-risk-submission.zip
 ```
-- [Docs/FINAL_REMEDIATION_REPORT.md](Docs/FINAL_REMEDIATION_REPORT.md) — Complete Remediation Audit Report (`FIND-01`–`FIND-13h`), Synopsis Compliance Matrix & Deployment Readiness
-- [Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md](Docs/PHASE_4_EVALUATION_AND_SLA_RESULTS.md) — 10-Layer Evaluation & Shared `<20s` SLA Verification
-- [Docs/COMPREHENSIVE_TECHNICAL_AUDIT.md](Docs/COMPREHENSIVE_TECHNICAL_AUDIT.md) — Independent Forensic Technical Audit Baseline
+- [Docs/NEMOTRON_LIGHTNING_CONFIGURATION_REPORT.md](Docs/NEMOTRON_LIGHTNING_CONFIGURATION_REPORT.md) — NVIDIA Nemotron 3.5 Lightning 30B A3B Configuration & Fallback Audit
+- [Docs/architecture_and_audit.md](Docs/architecture_and_audit.md) — Architecture, Compliance Traceability, API & Security Audit
+- [Docs/evaluation_report.md](Docs/evaluation_report.md) — Reproducible Evaluation & Benchmark Report
